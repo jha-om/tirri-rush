@@ -44,6 +44,7 @@ const INITIAL_SNAPSHOT: HudSnapshot = {
   autoThrottle: false,
   muted: false,
   audioActive: false,
+  graphicsQuality: 'high',
   mudStampId: 0,
   callout: null,
   sectorDelta: null,
@@ -146,6 +147,7 @@ export function App() {
         onSelectSkin={(id: SkinId) => engineRef.current?.selectSkin(id)}
         onToggleAutoThrottle={() => engineRef.current?.setAutoThrottle(!snapshot.autoThrottle)}
         onToggleMute={() => engineRef.current?.toggleMute()}
+        onCycleGraphicsQuality={() => engineRef.current?.cycleGraphicsQuality()}
         onFireScooter={() => engineRef.current?.fireScooter()}
         onHonk={() => engineRef.current?.honkHorn()}
         onToggleDvdAttached={() => engineRef.current?.toggleDvdAttached()}

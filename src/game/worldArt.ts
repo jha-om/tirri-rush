@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GALI_SHORTCUT, PALETTE, PHYSICS } from './constants';
 import { SeededRng } from './rng';
+import { createHdrEmissiveMat, createMattePbrMat, createMetalMat } from './pbrMaterials';
 import { addInkOutline, type ProceduralTextureBundle } from './textures';
 import { sampleMetroViaduct, sampleTrack, trackToWorld } from './track';
 
@@ -47,19 +48,13 @@ export class DelhiWorldArt {
     stall.position.set(pos.x, pos.y, pos.z);
     stall.rotation.y = -pos.sample.heading + (facingSign < 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
 
-    const woodMat = this.mat(
-      new THREE.MeshToonMaterial({ color: 0x7b5233, gradientMap: textures.toonGradient })
-    );
-    const tarpMat = this.mat(
-      new THREE.MeshToonMaterial({ color: 0x265d91, gradientMap: textures.toonGradient })
-    );
-    const steelMat = this.mat(
-      new THREE.MeshToonMaterial({ color: 0xd9d4c7, gradientMap: textures.toonGradient })
-    );
+    const woodMat = this.mat(createMattePbrMat(0x7b5233, textures.pbr, 'wood'));
+    const tarpMat = this.mat(createMattePbrMat(0x265d91, textures.pbr, 'fabric'));
+    const steelMat = this.mat(createMetalMat(0xe2ded4, textures.pbr, 0.2, 0.9));
     const signMat = this.mat(
-      new THREE.MeshToonMaterial({ map: textures.chaiTapriSign, gradientMap: textures.toonGradient })
+      new THREE.MeshStandardMaterial({ map: textures.chaiTapriSign, roughness: 0.45, metalness: 0.12 })
     );
-    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffdf7a });
+    const bulbMat = this.mat(createHdrEmissiveMat(0xffd875, 3.6));
 
     const counter = new THREE.Mesh(this.geo(new THREE.BoxGeometry(3.4, 1.1, 1.4)), woodMat);
     counter.position.set(0, 0.55, 0);
@@ -91,9 +86,11 @@ export class DelhiWorldArt {
     addInkOutline(kettle, 0.08);
     stall.add(kettle);
 
-    const bulb = new THREE.Mesh(this.geo(new THREE.SphereGeometry(0.14, 8, 8)), bulbMat);
+    const bulb = new THREE.Mesh(this.geo(new THREE.SphereGeometry(0.14, 10, 10)), bulbMat);
     bulb.position.set(0, 2.38, 0.55);
-    stall.add(bulb);
+    const warmLamp = new THREE.PointLight(0xffb85c, 4.2, 16, 1.8);
+    warmLamp.position.set(0, 2.25, 0.85);
+    stall.add(bulb, warmLamp);
 
     this.group.add(stall);
   }
@@ -101,22 +98,36 @@ export class DelhiWorldArt {
   private buildSector1ChandniChowk(textures: ProceduralTextureBundle): void {
     const rng = new SeededRng(1101);
     const shutterMats = textures.shopShutters.map((t) =>
-      this.mat(new THREE.MeshToonMaterial({ map: t, gradientMap: textures.toonGradient }))
+      this.mat(
+        new THREE.MeshStandardMaterial({
+          map: t,
+          normalMap: textures.pbr.shutterNormal,
+          normalScale: new THREE.Vector2(0.85, 0.85),
+          roughnessMap: textures.pbr.shutterRoughness,
+          roughness: 1.0,
+          metalness: 0.42,
+          envMapIntensity: 1.05,
+        })
+      )
     );
     const plasterMats = textures.plasterWalls.map((t) =>
-      this.mat(new THREE.MeshToonMaterial({ map: t, gradientMap: textures.toonGradient }))
+      this.mat(
+        new THREE.MeshStandardMaterial({
+          map: t,
+          normalMap: textures.pbr.plasterNormal,
+          normalScale: new THREE.Vector2(0.65, 0.65),
+          roughnessMap: textures.pbr.plasterRoughness,
+          roughness: 1.0,
+          metalness: 0.02,
+          envMapIntensity: 0.72,
+        })
+      )
     );
     const awningColors = [0xd63031, 0x1f5fa8, 0x197a4b, 0xd99116];
-    const awningMats = awningColors.map((c) =>
-      this.mat(new THREE.MeshToonMaterial({ color: c, gradientMap: textures.toonGradient }))
-    );
-    const cableMat = this.mat(new THREE.MeshBasicMaterial({ color: 0x1d1916 }));
-    const marigoldMat = this.mat(
-      new THREE.MeshToonMaterial({ color: PALETTE.marigold, gradientMap: textures.toonGradient })
-    );
-    const cartWoodMat = this.mat(
-      new THREE.MeshToonMaterial({ color: 0x7d5836, gradientMap: textures.toonGradient })
-    );
+    const awningMats = awningColors.map((c) => this.mat(createMattePbrMat(c, textures.pbr, 'fabric')));
+    const cableMat = this.mat(createMattePbrMat(0x1d1916, textures.pbr, 'rubber'));
+    const marigoldMat = this.mat(createMattePbrMat(PALETTE.marigold, textures.pbr, 'organic', { roughness: 0.76 }));
+    const cartWoodMat = this.mat(createMattePbrMat(0x7d5836, textures.pbr, 'wood'));
 
     const groundShopGeo = this.geo(new THREE.BoxGeometry(6.2, 4.2, 7.6));
     const upperStoryGeo = this.geo(new THREE.BoxGeometry(6.0, 4.4, 7.5));
@@ -225,9 +236,7 @@ export class DelhiWorldArt {
     archGroup.rotation.y = -archStart.sample.heading;
 
     const archWallMat = plasterMats[1];
-    const archSignMat = this.mat(
-      new THREE.MeshToonMaterial({ map: textures.galiSign, gradientMap: textures.toonGradient })
-    );
+    const archSignMat = this.mat(new THREE.MeshStandardMaterial({ map: textures.galiSign, roughness: 0.42, metalness: 0.2 }));
     const archLeft = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.9, 4.8, 1.2)), archWallMat);
     archLeft.position.set(-GALI_SHORTCUT.halfWidth - 0.45, 2.4, 0);
     const archRight = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.9, 4.8, 1.2)), archWallMat);
@@ -251,52 +260,43 @@ export class DelhiWorldArt {
 
   private buildSector2MetroCorridor(textures: ProceduralTextureBundle): void {
     const rng = new SeededRng(2202);
-    const concreteMat = this.mat(
-      new THREE.MeshToonMaterial({
-        color: PALETTE.metroConcrete,
-        gradientMap: textures.toonGradient,
-        side: THREE.DoubleSide,
-      })
-    );
-    const soffitConcreteMat = this.mat(
-      new THREE.MeshToonMaterial({
-        color: 0x76736d,
-        gradientMap: textures.toonGradient,
-        side: THREE.DoubleSide,
-      })
-    );
-    const darkRailBedMat = this.mat(
-      new THREE.MeshToonMaterial({
-        color: 0x3b3835,
-        gradientMap: textures.toonGradient,
-        side: THREE.DoubleSide,
-      })
-    );
-    const parapetMat = this.mat(
-      new THREE.MeshToonMaterial({
-        color: 0xa7a39c,
-        gradientMap: textures.toonGradient,
-        side: THREE.DoubleSide,
-      })
-    );
-    const steelMastMat = this.mat(
-      new THREE.MeshToonMaterial({ color: 0x4f555b, gradientMap: textures.toonGradient })
-    );
-    const railSteelMat = this.mat(
-      new THREE.MeshBasicMaterial({ color: 0xcfd6dc, side: THREE.DoubleSide })
-    );
+    const concreteMat = this.mat(createMattePbrMat(PALETTE.metroConcrete, textures.pbr, 'concrete', { side: THREE.DoubleSide }));
+    const soffitConcreteMat = this.mat(createMattePbrMat(0x76736d, textures.pbr, 'concrete', { side: THREE.DoubleSide }));
+    const darkRailBedMat = this.mat(createMattePbrMat(0x3b3835, textures.pbr, 'concrete', { side: THREE.DoubleSide, roughness: 0.94 }));
+    const parapetMat = this.mat(createMattePbrMat(0xa7a39c, textures.pbr, 'concrete', { side: THREE.DoubleSide }));
+    const steelMastMat = this.mat(createMetalMat(0x5d646b, textures.pbr, 0.36, 0.82));
+    const railSteelMat = this.mat(createMetalMat(0xd4dce2, textures.pbr, 0.22, 0.92));
+    railSteelMat.side = THREE.DoubleSide;
     const pillarMats = textures.metroPillars.map((t) =>
-      this.mat(new THREE.MeshToonMaterial({ map: t, gradientMap: textures.toonGradient }))
+      this.mat(
+        new THREE.MeshStandardMaterial({
+          map: t,
+          normalMap: textures.pbr.concreteNormal,
+          normalScale: new THREE.Vector2(0.7, 0.7),
+          roughnessMap: textures.pbr.concreteRoughness,
+          roughness: 1.0,
+          metalness: 0.04,
+        })
+      )
     );
     const plasterMats = textures.plasterWalls.map((t) =>
-      this.mat(new THREE.MeshToonMaterial({ map: t, gradientMap: textures.toonGradient }))
+      this.mat(
+        new THREE.MeshStandardMaterial({
+          map: t,
+          normalMap: textures.pbr.plasterNormal,
+          normalScale: new THREE.Vector2(0.6, 0.6),
+          roughnessMap: textures.pbr.plasterRoughness,
+          roughness: 1.0,
+          metalness: 0.02,
+        })
+      )
     );
 
     // 1. SOLID CLOSED 3D TRAPEZOIDAL BOX-GIRDER METRO VIADUCT (s = 120 .. 1440)
     //    Explicitly wound for both UPWARD top deck AND DOWNWARD underside soffit so looking up is 100% solid!
     const startS = 120;
     const endS = 1440;
-    const step = 10;
+    const step = 6;
     const deckHalfW = 3.95;
     const girderBotHalfW = 2.45;
     const deckThickness = 1.45;
@@ -421,19 +421,11 @@ export class DelhiWorldArt {
 
   private buildSector3ItoFlyover(textures: ProceduralTextureBundle): void {
     const rng = new SeededRng(3303);
-    const parapetMat = this.mat(
-      new THREE.MeshToonMaterial({ color: 0xc9b99b, gradientMap: textures.toonGradient })
-    );
-    const poleMat = this.mat(
-      new THREE.MeshToonMaterial({ color: 0x5c5c58, gradientMap: textures.toonGradient })
-    );
-    const lampBulbMat = new THREE.MeshBasicMaterial({ color: 0xffe4a1 });
-    const hazeTowerMat = this.mat(
-      new THREE.MeshBasicMaterial({ color: 0xb99c80 })
-    );
-    const bridgeSteelMat = this.mat(
-      new THREE.MeshBasicMaterial({ color: 0xa4886d })
-    );
+    const parapetMat = this.mat(createMattePbrMat(0xc9b99b, textures.pbr, 'concrete'));
+    const poleMat = this.mat(createMetalMat(0x696d70, textures.pbr, 0.34, 0.8));
+    const lampBulbMat = this.mat(createHdrEmissiveMat(0xffdca0, 2.8));
+    const hazeTowerMat = this.mat(createMattePbrMat(0xb9a087, textures.pbr, 'plaster', { roughness: 0.92 }));
+    const bridgeSteelMat = this.mat(createMetalMat(0x9a8670, textures.pbr, 0.5, 0.6));
 
     const railGeo = this.geo(new THREE.BoxGeometry(0.46, 0.98, 14.5));
     const lampPoleGeo = this.geo(new THREE.CylinderGeometry(0.08, 0.12, 7.6, 6));
@@ -493,17 +485,19 @@ export class DelhiWorldArt {
 
   private buildSector4ConnaughtPlace(textures: ProceduralTextureBundle): void {
     const cpMat = this.mat(
-      new THREE.MeshToonMaterial({ map: textures.cpColonnade, gradientMap: textures.toonGradient })
+      new THREE.MeshStandardMaterial({
+        map: textures.cpColonnade,
+        normalMap: textures.pbr.plasterNormal,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughnessMap: textures.pbr.plasterRoughness,
+        roughness: 1.0,
+        metalness: 0.03,
+        envMapIntensity: 0.85,
+      })
     );
-    const creamMat = this.mat(
-      new THREE.MeshToonMaterial({ color: 0xf2eadc, gradientMap: textures.toonGradient })
-    );
-    const trunkMat = this.mat(
-      new THREE.MeshToonMaterial({ color: 0x62462d, gradientMap: textures.toonGradient })
-    );
-    const canopyMat = this.mat(
-      new THREE.MeshToonMaterial({ color: 0x2f753e, gradientMap: textures.toonGradient })
-    );
+    const creamMat = this.mat(createMattePbrMat(0xf2eadc, textures.pbr, 'plaster'));
+    const trunkMat = this.mat(createMattePbrMat(0x62462d, textures.pbr, 'wood'));
+    const canopyMat = this.mat(createMattePbrMat(0x2f753e, textures.pbr, 'organic', { roughness: 0.8 }));
 
     const blockGeo = this.geo(new THREE.BoxGeometry(8.5, 9.8, 12.6));
     const trunkGeo = this.geo(new THREE.CylinderGeometry(0.28, 0.38, 3.0, 6));

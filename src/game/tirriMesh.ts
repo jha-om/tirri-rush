@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { PALETTE, TIRRI_SKINS, type SkinId, type TirriSkin } from './constants';
+import { createContactShadowMesh } from './pbrMaps';
+import { createAutoPaintMat, createGlassMat, createHdrEmissiveMat, createMattePbrMat, createMetalMat } from './pbrMaterials';
 import { addInkOutline, type ProceduralTextureBundle } from './textures';
 
 export interface TirriRigOptions {
@@ -16,19 +18,20 @@ export class TirriRig {
   readonly frontFork = new THREE.Group();
 
   private readonly wheels: THREE.Mesh[] = [];
-  private readonly bodyMat: THREE.MeshToonMaterial;
-  private readonly tarpMat: THREE.MeshToonMaterial;
-  private readonly frameMat: THREE.MeshToonMaterial;
-  private readonly accentMat: THREE.MeshToonMaterial;
-  private readonly rearFlapMat: THREE.MeshToonMaterial;
-  private readonly overdriveLedMat: THREE.MeshBasicMaterial;
+  private readonly bodyMat: THREE.MeshPhysicalMaterial;
+  private readonly tarpMat: THREE.MeshStandardMaterial;
+  private readonly frameMat: THREE.MeshStandardMaterial;
+  private readonly accentMat: THREE.MeshPhysicalMaterial;
+  private readonly rearFlapMat: THREE.MeshStandardMaterial;
+  private readonly overdriveLedMat: THREE.MeshStandardMaterial;
   private readonly textures: ProceduralTextureBundle;
 
+  private readonly contactShadow: THREE.Mesh;
   private readonly bullbarGroup = new THREE.Group();
   private readonly dvdGroup = new THREE.Group();
   private readonly speakerMeshes: THREE.Mesh[] = [];
-  private readonly dvdCabinLeds: THREE.MeshBasicMaterial[] = [];
-  private readonly passengerSlots: Array<{ group: THREE.Group; shirtMat: THREE.MeshToonMaterial }> = [];
+  private readonly dvdCabinLeds: THREE.MeshStandardMaterial[] = [];
+  private readonly passengerSlots: Array<{ group: THREE.Group; shirtMat: THREE.MeshStandardMaterial }> = [];
 
   private skinHopTimer = 0;
   private dvdAttached = true;
@@ -40,27 +43,31 @@ export class TirriRig {
     const bodyCol = options?.rivalColor ?? skin.body;
     const tarpCol = options?.rivalTarp ?? skin.tarp;
 
-    this.bodyMat = new THREE.MeshToonMaterial({ color: bodyCol, gradientMap: textures.toonGradient });
-    this.tarpMat = new THREE.MeshToonMaterial({ color: tarpCol, gradientMap: textures.toonGradient });
-    this.frameMat = new THREE.MeshToonMaterial({ color: skin.frame, gradientMap: textures.toonGradient });
-    this.accentMat = new THREE.MeshToonMaterial({ color: skin.accent, gradientMap: textures.toonGradient });
-    this.rearFlapMat = new THREE.MeshToonMaterial({
+    const pbr = textures.pbr;
+    this.bodyMat = createAutoPaintMat(bodyCol, pbr, { roughness: 0.28, metalness: 0.24, clearcoat: 0.94 });
+    this.tarpMat = createMattePbrMat(tarpCol, pbr, 'fabric', { roughness: 0.86 });
+    this.frameMat = createMetalMat(skin.frame, pbr, 0.24, 0.82);
+    this.accentMat = createAutoPaintMat(skin.accent, pbr, { roughness: 0.3, metalness: 0.18, clearcoat: 0.85 });
+    this.rearFlapMat = new THREE.MeshStandardMaterial({
       map: textures.rearFlaps.get(skin.id) ?? null,
-      gradientMap: textures.toonGradient,
+      normalMap: pbr.fabricNormal,
+      normalScale: new THREE.Vector2(0.3, 0.3),
+      roughness: 0.72,
+      metalness: 0.08,
+      envMapIntensity: 0.9,
     });
-    this.overdriveLedMat = new THREE.MeshBasicMaterial({ color: 0xffaa1d });
+    this.overdriveLedMat = createHdrEmissiveMat(0x52311e, 0.15);
 
-    const tireMat = new THREE.MeshToonMaterial({ color: 0x262321, gradientMap: textures.toonGradient });
-    const rimMat = new THREE.MeshToonMaterial({ color: 0xd8d1c5, gradientMap: textures.toonGradient });
-    const seatMat = new THREE.MeshToonMaterial({ color: 0x4b2f24, gradientMap: textures.toonGradient });
-    const glassMat = new THREE.MeshToonMaterial({
-      color: 0xcfe2e8,
-      gradientMap: textures.toonGradient,
-      transparent: true,
-      opacity: 0.65,
-    });
-    const lampMat = new THREE.MeshBasicMaterial({ color: 0xfff0b3 });
-    const tailMat = new THREE.MeshBasicMaterial({ color: PALETTE.challanRed });
+    const tireMat = createMattePbrMat(0x22201e, pbr, 'rubber');
+    const rimMat = createMetalMat(0xdcd6cb, pbr, 0.22, 0.88);
+    const seatMat = createMattePbrMat(0x4b2f24, pbr, 'fabric', { roughness: 0.72 });
+    const glassMat = createGlassMat(0xcde4ee, 0.56, 2.3);
+    const lampMat = createHdrEmissiveMat(0xffe9a8, 3.2);
+    const tailMat = createHdrEmissiveMat(PALETTE.challanRed, 2.6);
+
+    // Grounded soft contact shadow under tirri chassis (reacts dynamically to jump airtime & 2-wheel lean!)
+    this.contactShadow = createContactShadowMesh(pbr.contactShadow, 2.05, 3.25, 0.82);
+    this.root.add(this.contactShadow);
 
     this.root.add(this.chassis);
 
@@ -112,7 +119,7 @@ export class TirriRig {
 
     const driverHead = new THREE.Mesh(
       new THREE.DodecahedronGeometry(0.18, 1),
-      new THREE.MeshToonMaterial({ color: 0x9e6b4b, gradientMap: textures.toonGradient })
+      createMattePbrMat(0x9e6b4b, pbr, 'organic', { roughness: 0.72 })
     );
     driverHead.position.set(0, 1.56, -0.22);
     addInkOutline(driverHead, 0.09);
@@ -166,7 +173,7 @@ export class TirriRig {
 
     // Racing Rival custom roof spoiler
     if (options?.hasSpoiler) {
-      const spoilerMat = new THREE.MeshToonMaterial({ color: 0x1d1916, gradientMap: textures.toonGradient });
+      const spoilerMat = createAutoPaintMat(0x1d1916, pbr, { roughness: 0.24, metalness: 0.35, clearcoat: 0.95 });
       const wing = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.08, 0.32), spoilerMat);
       wing.position.set(0, 2.28, 1.2);
       wing.rotation.x = 0.24;
@@ -232,20 +239,14 @@ export class TirriRig {
       [-0.36, 0.78, 0.82],
       [0.36, 0.78, 0.82],
     ];
-    const skinMat = new THREE.MeshToonMaterial({
-      color: 0xa6714d,
-      gradientMap: this.textures.toonGradient,
-    });
+    const skinMat = createMattePbrMat(0xa6714d, this.textures.pbr, 'organic', { roughness: 0.72 });
 
     for (const [sx, sy, sz] of seatCoords) {
       const group = new THREE.Group();
       group.position.set(sx, sy, sz);
       group.visible = false;
 
-      const shirtMat = new THREE.MeshToonMaterial({
-        color: 0xe67e22,
-        gradientMap: this.textures.toonGradient,
-      });
+      const shirtMat = createMattePbrMat(0xe67e22, this.textures.pbr, 'fabric');
       const torso = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.46, 0.28), shirtMat);
       torso.position.y = 0.24;
       addInkOutline(torso, 0.08);
@@ -272,10 +273,7 @@ export class TirriRig {
   }
 
   private buildBullbarMesh(): void {
-    const steelMat = new THREE.MeshToonMaterial({
-      color: 0xd0cbc2,
-      gradientMap: this.textures.toonGradient,
-    });
+    const steelMat = createMetalMat(0xd4d0c8, this.textures.pbr, 0.2, 0.92);
     const crossBar = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.11, 0.11), steelMat);
     crossBar.position.set(0, 0.66, -1.28);
     addInkOutline(crossBar, 0.08);
@@ -294,12 +292,20 @@ export class TirriRig {
 
   /** Authentic Delhi tirri 6283-IC DVD/USB roof deck + twin black/gold square woofer boxes. */
   private buildDvdSystemMesh(): void {
-    const boxMat = new THREE.MeshToonMaterial({
-      color: 0x221f1c,
-      gradientMap: this.textures.toonGradient,
+    const boxMat = createMattePbrMat(0x221f1c, this.textures.pbr, 'rubber', { roughness: 0.65, metalness: 0.15 });
+    const faceMat = new THREE.MeshStandardMaterial({
+      map: this.textures.dvdFaceplate,
+      emissive: new THREE.Color(0xff9922),
+      emissiveMap: this.textures.dvdFaceplate,
+      emissiveIntensity: 0.45,
+      roughness: 0.35,
+      metalness: 0.25,
     });
-    const faceMat = new THREE.MeshBasicMaterial({ map: this.textures.dvdFaceplate });
-    const speakerFaceMat = new THREE.MeshBasicMaterial({ map: this.textures.speakerJali });
+    const speakerFaceMat = new THREE.MeshStandardMaterial({
+      map: this.textures.speakerJali,
+      roughness: 0.52,
+      metalness: 0.38,
+    });
 
     // Overhead canopy DVD / USB head unit right below front roof header
     const headUnit = new THREE.Mesh(
@@ -328,7 +334,7 @@ export class TirriRig {
       this.speakerMeshes.push(spk);
 
       // Subtle warm amber/red street indicator bulb beside each speaker
-      const ledMat = new THREE.MeshBasicMaterial({ color: 0xffa01a });
+      const ledMat = createHdrEmissiveMat(0xffa01a, 2.2);
       const led = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.07, 0.07), ledMat);
       led.position.set(side * 0.42, 1.94, 1.24);
       this.dvdGroup.add(led);
@@ -372,6 +378,7 @@ export class TirriRig {
     isIdle: boolean;
     overdriveActive: boolean;
     beatPulse: number;
+    yOffset?: number;
   }): void {
     const {
       dt,
@@ -384,6 +391,7 @@ export class TirriRig {
       isIdle,
       overdriveActive,
       beatPulse,
+      yOffset = 0,
     } = params;
 
     const wheelDelta = (speed / 0.32) * dt;
@@ -409,15 +417,30 @@ export class TirriRig {
     const invSquash = 1 + (1 - squashY) * 0.45;
     this.chassis.scale.set(invSquash, squashY, invSquash);
 
-    // Copper Wire Overdrive blazing warm yellow/red rear LED strip
+    // Dynamic grounded contact shadow: stays glued to road surface, fades & widens on airtime jumps!
+    const airFactor = Math.max(0, Math.min(1, 1 - yOffset * 0.28));
+    this.contactShadow.position.set(
+      Math.sin(rollAngle) * 0.16,
+      0.035 - yOffset,
+      0.08
+    );
+    const shScale = 1 + yOffset * 0.22;
+    this.contactShadow.scale.set(shScale, 1, shScale);
+    (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.82 * airFactor;
+
+    // Copper Wire Overdrive blazing HDR rear LED strip (blooms cleanly!)
     if (overdriveActive) {
       const flicker = Math.sin(performance.now() * 0.04) > 0 ? 0xff451a : 0xffdf40;
       this.overdriveLedMat.color.setHex(flicker);
+      this.overdriveLedMat.emissive.setHex(flicker);
+      this.overdriveLedMat.emissiveIntensity = 3.4;
     } else {
-      this.overdriveLedMat.color.setHex(0x52311e);
+      this.overdriveLedMat.color.setHex(0x4a2a18);
+      this.overdriveLedMat.emissive.setHex(0x281208);
+      this.overdriveLedMat.emissiveIntensity = 0.15;
     }
 
-    // Pulse the 3D Delhi DVD speakers to the music beat!
+    // Pulse the 3D Delhi DVD speakers & HDR cabin LEDs to the music beat!
     if (this.dvdAttached) {
       const pulseScale = 1 + beatPulse * 0.15;
       for (let i = 0; i < this.speakerMeshes.length; i++) {
@@ -425,8 +448,12 @@ export class TirriRig {
       }
       if (this.dvdCabinLeds.length === 2) {
         const alt = beatPulse > 0.42;
-        this.dvdCabinLeds[0].color.setHex(alt ? 0xff9f1a : 0x6b3a12);
-        this.dvdCabinLeds[1].color.setHex(alt ? 0xd63031 : 0x6b3a12);
+        this.dvdCabinLeds[0].color.setHex(alt ? 0xffa61a : 0x5c3210);
+        this.dvdCabinLeds[0].emissive.setHex(alt ? 0xff9a14 : 0x261204);
+        this.dvdCabinLeds[0].emissiveIntensity = alt ? 2.6 : 0.2;
+        this.dvdCabinLeds[1].color.setHex(alt ? 0xff2b2b : 0x5c221a);
+        this.dvdCabinLeds[1].emissive.setHex(alt ? 0xff2222 : 0x240b08);
+        this.dvdCabinLeds[1].emissiveIntensity = alt ? 2.6 : 0.2;
       }
     }
   }

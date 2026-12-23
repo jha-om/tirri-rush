@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { GALI_SHORTCUT, PALETTE, PHYSICS } from './constants';
 import type { DelhiTrafficSystem, RoadActor } from './ai';
+import { createContactShadowMesh } from './pbrMaps';
+import { createAutoPaintMat, createHdrEmissiveMat, createMattePbrMat, createMetalMat } from './pbrMaterials';
 import { addInkOutline, type ProceduralTextureBundle } from './textures';
 import { trackToWorld } from './track';
 import type { PickupKind } from './types';
@@ -43,8 +45,7 @@ export class DelhiWeaponSystem {
     // Stylized 3D expanding comic sound ring for Delhi Musical Horn ("PEEP-PEEP!")
     const ringGeo = new THREE.RingGeometry(1.1, 1.55, 28);
     ringGeo.rotateX(-Math.PI * 0.5);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: PALETTE.autoYellow,
+    const ringMat = createHdrEmissiveMat(PALETTE.autoYellow, 2.6, {
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0,
@@ -172,7 +173,7 @@ export class DelhiWeaponSystem {
       const t = 1 - this.hornRingTimer / 0.55;
       this.hornRingMesh.position.set(playerWorldX, playerWorldY + 0.35, playerWorldZ);
       this.hornRingMesh.scale.setScalar(1 + t * 14.5);
-      (this.hornRingMesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
+      (this.hornRingMesh.material as THREE.MeshStandardMaterial).opacity = (1 - t) * 0.85;
       if (this.hornRingTimer === 0) {
         this.hornRingMesh.visible = false;
       }
@@ -266,9 +267,9 @@ export class DelhiWeaponSystem {
       visual.add(sc);
     } else if (kind === 'chai') {
       // Wooden crate + steaming terracotta Kulhad cup
-      const crateMat = new THREE.MeshToonMaterial({ color: 0x8a613c, gradientMap: this.textures.toonGradient });
-      const clayMat = new THREE.MeshToonMaterial({ color: 0xc2693e, gradientMap: this.textures.toonGradient });
-      const teaMat = new THREE.MeshBasicMaterial({ color: 0xd89d58 });
+      const crateMat = createMattePbrMat(0x8a613c, this.textures.pbr, 'wood');
+      const clayMat = createMattePbrMat(0xc2693e, this.textures.pbr, 'plaster', { roughness: 0.86 });
+      const teaMat = createAutoPaintMat(0xd89d58, this.textures.pbr, { roughness: 0.14, metalness: 0.05, clearcoat: 0.9 });
       const crate = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.52, 0.76), crateMat);
       crate.position.y = -0.32;
       addInkOutline(crate, 0.06);
@@ -281,8 +282,8 @@ export class DelhiWeaponSystem {
       visual.add(crate, cup, top);
     } else if (kind === 'copper_wire') {
       // Spool of coiled Jugaad Copper Wire
-      const copperMat = new THREE.MeshToonMaterial({ color: 0xd96b27, gradientMap: this.textures.toonGradient });
-      const spoolMat = new THREE.MeshToonMaterial({ color: 0x2f2a27, gradientMap: this.textures.toonGradient });
+      const copperMat = createMetalMat(0xe87b35, this.textures.pbr, 0.2, 0.94);
+      const spoolMat = createMattePbrMat(0x2f2a27, this.textures.pbr, 'rubber');
       const coil = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.14, 8, 14), copperMat);
       addInkOutline(coil, 0.08);
       const core = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.22, 10), spoolMat);
@@ -290,7 +291,7 @@ export class DelhiWeaponSystem {
       visual.add(coil, core);
     } else {
       // Welded Steel Bullbar pickup icon
-      const steelMat = new THREE.MeshToonMaterial({ color: 0xd8d3c9, gradientMap: this.textures.toonGradient });
+      const steelMat = createMetalMat(0xdcd8cf, this.textures.pbr, 0.18, 0.94);
       const bar1 = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.14, 0.14), steelMat);
       bar1.position.y = 0.16;
       addInkOutline(bar1, 0.08);
@@ -310,9 +311,10 @@ export class DelhiWeaponSystem {
 
   private createRustedScooterModel(withFuseWarning: boolean): THREE.Group {
     const g = new THREE.Group();
-    const rustMat = new THREE.MeshToonMaterial({ color: 0xb55a30, gradientMap: this.textures.toonGradient });
-    const trimMat = new THREE.MeshToonMaterial({ color: 0xf4c430, gradientMap: this.textures.toonGradient });
-    const tireMat = new THREE.MeshToonMaterial({ color: 0x201e1c, gradientMap: this.textures.toonGradient });
+    g.add(createContactShadowMesh(this.textures.pbr.contactShadow, 1.15, 2.0, 0.72));
+    const rustMat = createAutoPaintMat(0xb55a30, this.textures.pbr, { roughness: 0.56, metalness: 0.42, clearcoat: 0.3 });
+    const trimMat = createMetalMat(0xf4c430, this.textures.pbr, 0.34, 0.55);
+    const tireMat = createMattePbrMat(0x201e1c, this.textures.pbr, 'rubber');
 
     // Classic Bajaj/Chetak vintage metal scooter silhouette
     const rearCowl = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.44, 0.92), rustMat);
@@ -336,7 +338,7 @@ export class DelhiWeaponSystem {
     g.add(handle);
 
     if (withFuseWarning) {
-      const sparkCap = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff451a }));
+      const sparkCap = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), createHdrEmissiveMat(0xff521a, 3.6));
       sparkCap.position.set(0, 1.24, -0.58);
       g.add(sparkCap);
     }

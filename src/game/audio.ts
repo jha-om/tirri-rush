@@ -456,6 +456,27 @@ export class TirriAudioEngine {
   }
 
   /** Friendly tirri passenger boarding chime or coin fare drop-off jingle! */
+
+  /** Friendly double-tap bell cue when a passenger says "bhaiya rok ke chalna!" ahead of their stop. */
+  playApproachingBell(): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    for (const [offset, freq] of [[0, 880], [0.11, 1174.66]] as const) {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + offset);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + offset);
+      g.gain.linearRampToValueAtTime(0.24, now + offset + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.16);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.18);
+    }
+  }
+
   playPassengerChime(isDropoff: boolean): void {
     const ctx = this.ensureReady();
     if (!ctx || !this.masterGain) return;

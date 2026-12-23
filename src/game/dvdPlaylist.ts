@@ -1,12 +1,3 @@
-/**
- * DELHI TIRRI 6283-IC DVD / USB PLAYLIST MANIFEST (10 DROP-IN SLOTS)
- * ------------------------------------------------------------------
- * Drop your own .mp3 / .wav / .ogg files into `public/songs/` named
- * `track1.mp3` through `track10.mp3` (or rename/add more entries below).
- * The DVD deck auto-detects every real file you drop in, skips empty
- * slots when pressing Q / N / [ / ], and automatically advances to the
- * next song when the current track finishes playing.
- */
 export interface DvdTrackEntry {
   id: string;
   title: string;

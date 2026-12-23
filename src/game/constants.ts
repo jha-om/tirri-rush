@@ -22,6 +22,7 @@ export interface TrackSectorDef {
 export interface MetroStopDef {
   id: string;
   name: string;
+  hindiName: string;
   shortCode: string;
   s: number;
   side: 1 | -1;
@@ -29,9 +30,10 @@ export interface MetroStopDef {
   lineHex: string;
   lineName: string;
   isMetro: boolean;
+  /** True for roadside bazaar/market/chowk/booth drop-off points (non-Metro random stops). */
+  isStreetStop?: boolean;
 }
 
-/** Hardcoded Delhi Golden-Hour Design Tokens. */
 export const PALETTE = {
   inkOutline: 0x1d1916,
   skyHorizon: 0xf0b97a,
@@ -100,11 +102,29 @@ export const SECTORS: readonly TrackSectorDef[] = [
   { index: 3, name: 'CONNAUGHT PLACE OUTER CIRCLE', startS: 1105, endS: 1350 },
 ] as const;
 
-/** Authentic Delhi Metro stations & stops along the route (short, medium & long hops). */
+/**
+ * 11 Authentic Delhi Passenger Drop-Off Stops:
+ *  - 5 Delhi Metro Stations
+ *  - 6 Random Street / Bazaar / Chowk / Market Landmarks on both left & right curbs!
+ */
 export const DELHI_STOPS: readonly MetroStopDef[] = [
+  {
+    id: 'sharma-tea',
+    name: 'SHARMA TEA CORNER',
+    hindiName: 'शर्मा चाय कॉर्नर',
+    shortCode: 'TEA CORNER',
+    s: 165,
+    side: 1,
+    lineColor: 0xe67e22,
+    lineHex: '#e67e22',
+    lineName: 'BAZAAR STOP',
+    isMetro: false,
+    isStreetStop: true,
+  },
   {
     id: 'cc-metro',
     name: 'CHANDNI CHOWK METRO',
+    hindiName: 'चांदनी चौक मेट्रो',
     shortCode: 'CC METRO',
     s: 235,
     side: 1,
@@ -114,8 +134,22 @@ export const DELHI_STOPS: readonly MetroStopDef[] = [
     isMetro: true,
   },
   {
+    id: 'gupta-chowk',
+    name: 'GUPTA TYRE CHOWK',
+    hindiName: 'गुप्ता टायर चौक',
+    shortCode: 'GUPTA CHWK',
+    s: 305,
+    side: -1,
+    lineColor: 0x197a4b,
+    lineHex: '#197a4b',
+    lineName: 'STREET STOP',
+    isMetro: false,
+    isStreetStop: true,
+  },
+  {
     id: 'chawri-metro',
     name: 'CHAWRI BAZAR METRO',
+    hindiName: 'चावड़ी बाजार मेट्रो',
     shortCode: 'CHAWRI M',
     s: 455,
     side: 1,
@@ -125,8 +159,22 @@ export const DELHI_STOPS: readonly MetroStopDef[] = [
     isMetro: true,
   },
   {
+    id: 'mother-dairy',
+    name: 'MOTHER DAIRY BOOTH',
+    hindiName: 'मदर डेयरी बूथ',
+    shortCode: 'M. DAIRY',
+    s: 540,
+    side: 1,
+    lineColor: 0x1f5fa8,
+    lineHex: '#1f5fa8',
+    lineName: 'BOOTH STOP',
+    isMetro: false,
+    isStreetStop: true,
+  },
+  {
     id: 'kg-metro',
     name: 'KASHMERE GATE METRO',
+    hindiName: 'कश्मीरी गेट मेट्रो',
     shortCode: 'K. GATE M',
     s: 695,
     side: 1,
@@ -136,8 +184,22 @@ export const DELHI_STOPS: readonly MetroStopDef[] = [
     isMetro: true,
   },
   {
+    id: 'isbt-mod',
+    name: 'ISBT FLYOVER MOD',
+    hindiName: 'ISBT फ्लाईओवर मोड़',
+    shortCode: 'ISBT MOD',
+    s: 790,
+    side: 1,
+    lineColor: 0xd99116,
+    lineHex: '#d99116',
+    lineName: 'FLYOVER STOP',
+    isMetro: false,
+    isStreetStop: true,
+  },
+  {
     id: 'ito-metro',
     name: 'ITO METRO STATION',
+    hindiName: 'ITO मेट्रो',
     shortCode: 'ITO METRO',
     s: 980,
     side: 1,
@@ -147,8 +209,35 @@ export const DELHI_STOPS: readonly MetroStopDef[] = [
     isMetro: true,
   },
   {
+    id: 'yamuna-turn',
+    name: 'YAMUNA VIEW POINT',
+    hindiName: 'यमुना व्यू पॉइंट',
+    shortCode: 'YAMUNA PT',
+    s: 1055,
+    side: -1,
+    lineColor: 0x2a7c8a,
+    lineHex: '#2a7c8a',
+    lineName: 'ROAD STOP',
+    isMetro: false,
+    isStreetStop: true,
+  },
+  {
+    id: 'cp-market',
+    name: 'CP BLOCK-B MARKET',
+    hindiName: 'CP ब्लॉक-B मार्केट',
+    shortCode: 'CP MKT',
+    s: 1155,
+    side: 1,
+    lineColor: 0xd63031,
+    lineHex: '#d63031',
+    lineName: 'MARKET STOP',
+    isMetro: false,
+    isStreetStop: true,
+  },
+  {
     id: 'rc-metro',
     name: 'RAJIV CHOWK METRO',
+    hindiName: 'राजीव चौक मेट्रो',
     shortCode: 'RAJIV CHWK',
     s: 1230,
     side: 1,
@@ -160,6 +249,7 @@ export const DELHI_STOPS: readonly MetroStopDef[] = [
   {
     id: 'cp-finish',
     name: 'CONNAUGHT PLACE CHAI STOP',
+    hindiName: 'CP चाय स्टॉप',
     shortCode: 'CP FINISH',
     s: 1350,
     side: 1,
@@ -170,7 +260,6 @@ export const DELHI_STOPS: readonly MetroStopDef[] = [
   },
 ] as const;
 
-
 export interface BusStopDef {
   id: string;
   name: string;
@@ -179,7 +268,6 @@ export interface BusStopDef {
   side: 1 | -1;
 }
 
-/** Authentic Delhi DTC Bus Queue Shelters (BQS) on the left bus lane where DTC buses stop to board riders. */
 export const DTC_BUS_STOPS: readonly BusStopDef[] = [
   { id: 'bqs-lalqila', name: 'LAL QILA / CHANDNI CHOWK', routes: '374 • 405', s: 132, side: -1 },
   { id: 'bqs-ajmeri', name: 'AJMERI GATE / CHAWRI', routes: '181 • 502', s: 365, side: -1 },
@@ -187,7 +275,6 @@ export const DTC_BUS_STOPS: readonly BusStopDef[] = [
   { id: 'bqs-cp', name: 'CONNAUGHT PLACE OUTER', routes: '405 • MUDRIKA', s: 1185, side: -1 },
 ] as const;
 
-/** Sector 1 Gali Shortcut coordinates (flush against widened 6.2m road). */
 export const GALI_SHORTCUT = {
   startS: 196,
   endS: 256,

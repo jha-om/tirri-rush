@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { DELHI_STOPS, DTC_BUS_STOPS, PALETTE, PHYSICS, type BusStopDef } from './constants';
 import { SeededRng } from './rng';
+import { createContactShadowMesh } from './pbrMaps';
+import { createAutoPaintMat, createGlassMat, createHdrEmissiveMat, createMattePbrMat, createMetalMat } from './pbrMaterials';
 import { addInkOutline, type ProceduralTextureBundle } from './textures';
 import { TirriRig } from './tirriMesh';
 import { sampleTrack, trackToWorld } from './track';
@@ -48,7 +50,7 @@ export interface RoadActor {
   closeCallAwarded: boolean;
   honkedTimer: number;
   dodgeBeepCooldown: number;
-  highBeamMats?: THREE.MeshBasicMaterial[];
+  highBeamMats?: THREE.MeshStandardMaterial[];
   barked?: boolean;
   // DTC Bus Stop Boarding State
   busStopPhase?: BusStopPhase;
@@ -56,7 +58,7 @@ export interface RoadActor {
   boardingTimer?: number;
   visitedStops?: Set<string>;
   busDoorMesh?: THREE.Mesh;
-  busBlinkMats?: THREE.MeshBasicMaterial[];
+  busBlinkMats?: THREE.MeshStandardMaterial[];
   busBoardingSign?: THREE.Mesh;
   busRiders?: THREE.Mesh[];
   busRiderCount?: number;
@@ -247,10 +249,10 @@ export class DelhiTrafficSystem {
       isRacer: boolean;
       initialRiders: number[];
     }> = [
-      // 3 Competitive Racers starting ahead on the grid
-      { s: 14, lat: -1.8, color: 0xc9382b, tarp: 0xf4c430, speed: 14.4, isRacer: true, initialRiders: [0x2980b9] },
-      { s: 22, lat: 2.3, color: 0x2a7c8a, tarp: 0xf7f3ea, speed: 15.0, isRacer: true, initialRiders: [0xe67e22, 0x27ae60] },
-      { s: 32, lat: 0.9, color: 0x8d5a2b, tarp: 0xf5be2e, speed: 15.5, isRacer: true, initialRiders: [0xd63031] },
+      // 3 Competitive Racers cleanly spaced in distinct asphalt lanes (never bunching off the start!)
+      { s: 14, lat: -2.0, color: 0xc9382b, tarp: 0xf4c430, speed: 14.2, isRacer: true, initialRiders: [0x2980b9] },
+      { s: 26, lat: 2.3, color: 0x2a7c8a, tarp: 0xf7f3ea, speed: 14.9, isRacer: true, initialRiders: [0xe67e22, 0x27ae60] },
+      { s: 40, lat: 0.2, color: 0x8d5a2b, tarp: 0xf5be2e, speed: 15.6, isRacer: true, initialRiders: [0xd63031] },
       // 5 Local Delhi Sawaari E-Rickshaws operating across all 4 sectors
       { s: 145, lat: 2.5, color: 0x1f5fa8, tarp: 0xf4c430, speed: 11.4, isRacer: false, initialRiders: [0xf4c430] },
       { s: 345, lat: 3.1, color: 0x197a4b, tarp: 0xf5be2e, speed: 11.8, isRacer: false, initialRiders: [0xd63031, 0x1f5fa8] },
@@ -541,9 +543,9 @@ export class DelhiTrafficSystem {
     halfLen: number;
     halfWidth: number;
     visualHalfWidth: number;
-    highBeamMats?: THREE.MeshBasicMaterial[];
+    highBeamMats?: THREE.MeshStandardMaterial[];
     busDoorMesh?: THREE.Mesh;
-    busBlinkMats?: THREE.MeshBasicMaterial[];
+    busBlinkMats?: THREE.MeshStandardMaterial[];
     busBoardingSign?: THREE.Mesh;
     busRiders?: THREE.Mesh[];
     initialPassengerColors?: number[];
@@ -721,38 +723,56 @@ export class DelhiTrafficSystem {
 
     // 1. Scan for upcoming Metro Station drop-off OR waiting AI commuter pickup
     if (a.tirriPhase === 'cruising' || !a.tirriPhase) {
-      // Check Metro Station drop-off if carrying passengers
+      // Check Metro Station drop-off (EXCLUSIVE lock: never let 2 AI tirris pile into the same stop!)
       if (a.tirriPassengerColors.length > 0) {
         for (const stop of DELHI_STOPS) {
           if (!stop.isMetro || a.tirriVisitedStops.has(stop.id)) continue;
           const dist = stop.s - a.s;
-          if (dist > 4 && dist < 30) {
-            a.tirriPhase = 'pulling_in';
-            a.tirriTargetStopId = stop.id;
-            a.tirriTargetCommuterId = null;
-            break;
+          if (dist > 6 && dist < 32) {
+            const stopBusy = this.actors.some(
+              (other) =>
+                other.id !== a.id &&
+                !other.blasted &&
+                ((other.tirriTargetStopId === stop.id && other.tirriPhase !== 'cruising') ||
+                  (Math.abs(other.s - stop.s) < 9.5 && other.lat > roadHalfWidth - 3.6))
+            );
+            if (!stopBusy) {
+              a.tirriPhase = 'pulling_in';
+              a.tirriTargetStopId = stop.id;
+              a.tirriTargetCommuterId = null;
+              break;
+            }
           }
         }
       }
 
-      // Otherwise check waiting roadside AI commuters if seats available (< 4)
+      // Otherwise check waiting roadside AI commuters if seats available (< 4) and curb is clear
       if (a.tirriPhase === 'cruising' && a.tirriPassengerColors.length < 4) {
         for (const comm of this.aiTirriCommuters) {
           if (comm.state !== 'waiting') continue;
           const dist = comm.s - a.s;
-          if (dist > 5 && dist < 30) {
-            comm.state = 'boarding';
-            comm.claimedByActorId = a.id;
-            a.tirriPhase = 'pulling_in';
-            a.tirriTargetCommuterId = comm.id;
-            a.tirriTargetStopId = null;
-            break;
+          if (dist > 6 && dist < 30) {
+            const curbBusy = this.actors.some(
+              (other) =>
+                other.id !== a.id &&
+                !other.blasted &&
+                Math.abs(other.s - comm.s) < 9.0 &&
+                Math.abs(other.lat - comm.side * (roadHalfWidth - 1.5)) < 2.4
+            );
+            if (!curbBusy) {
+              comm.state = 'boarding';
+              comm.claimedByActorId = a.id;
+              a.tirriPhase = 'pulling_in';
+              a.tirriTargetCommuterId = comm.id;
+              a.tirriTargetStopId = null;
+              break;
+            }
           }
         }
       }
     }
 
-    // 2. Smooth pull-in toward curb stop
+    // 2. Smooth pull-in toward curb stop (with live forward collision check so we NEVER ram another vehicle!)
     if (a.tirriPhase === 'pulling_in') {
       let targetS: number | null = null;
       let curbLat = bounds.max - 0.15;
@@ -773,6 +793,31 @@ export class DelhiTrafficSystem {
 
       if (targetS === null) {
         a.tirriPhase = 'cruising';
+        return false;
+      }
+
+      // Abort pull-in cleanly if another vehicle blocks the path ahead instead of colliding!
+      const pathBlocked = this.actors.some((other) => {
+        if (other.id === a.id || other.blasted || other.kind === 'dog') return false;
+        const ahead = other.s - a.s;
+        if (ahead < -1.0 || ahead > 12.0) return false;
+        const laneConflict =
+          Math.abs(other.lat - a.lat) < a.visualHalfWidth + other.visualHalfWidth + 0.65 ||
+          Math.abs(other.lat - curbLat) < a.visualHalfWidth + other.visualHalfWidth + 0.65;
+        return laneConflict;
+      });
+
+      if (pathBlocked) {
+        if (a.tirriTargetCommuterId !== null) {
+          const comm = this.aiTirriCommuters.find((c) => c.id === a.tirriTargetCommuterId);
+          if (comm && comm.claimedByActorId === a.id) {
+            comm.state = 'waiting';
+            comm.claimedByActorId = null;
+          }
+        }
+        a.tirriPhase = 'cruising';
+        a.tirriTargetStopId = null;
+        a.tirriTargetCommuterId = null;
         return false;
       }
 
@@ -942,7 +987,7 @@ export class DelhiTrafficSystem {
       for (const stop of DTC_BUS_STOPS) {
         if (bus.visitedStops.has(stop.id)) continue;
         const distToStop = stop.s - bus.s;
-        if (distToStop > 3 && distToStop < 38) {
+        if (distToStop > 4 && distToStop < 58) {
           const busy = this.actors.some(
             (other) =>
               other.id !== bus.id &&
@@ -967,8 +1012,12 @@ export class DelhiTrafficSystem {
       (bus.busStopPhase === 'pulling_in' || bus.busStopPhase === 'boarding') &&
       Math.sin(timeSec * 14) > 0;
     if (bus.busBlinkMats) {
-      const hex = blinkOn ? 0xffaa00 : 0x5c3e12;
-      for (const bm of bus.busBlinkMats) bm.color.setHex(hex);
+      const hex = blinkOn ? 0xffaa00 : 0x3b2609;
+      for (const bm of bus.busBlinkMats) {
+        bm.color.setHex(hex);
+        bm.emissive.setHex(hex);
+        bm.emissiveIntensity = blinkOn ? 3.2 : 0.1;
+      }
     }
 
     if (bus.busDoorMesh) {
@@ -989,18 +1038,41 @@ export class DelhiTrafficSystem {
 
     if (bus.busStopPhase === 'pulling_in' && activeStop) {
       const dist = activeStop.s - bus.s;
-      bus.targetLat = activeStop.side < 0 ? bounds.min : bounds.max;
-      const desiredSpd = dist > 14 ? bus.baseSpeed * 0.72 : Math.max(1.2, dist * 0.45);
-      bus.speed += (desiredSpd - bus.speed) * Math.min(1, 5.0 * dt);
-      bus.s += bus.speed * dt;
-      this.stepLateralKinematic(bus, dt, roadHalfWidth, false);
+      // Exact flush bus-bay curb coordinate (strictly on asphalt right alongside the BQS shelter!)
+      const curbLat = activeStop.side < 0 ? bounds.min : bounds.max;
+      bus.targetLat = curbLat;
+      const latGap = Math.abs(bus.lat - curbLat);
 
-      if (dist <= 0.9) {
+      // Slow smoothly while giving strong dedicated lateral merge authority so bus ALWAYS reaches the curb bay!
+      const desiredSpd =
+        dist > 20
+          ? bus.baseSpeed * 0.78
+          : dist > 4
+            ? Math.max(2.2, dist * 0.34)
+            : latGap > 0.35
+              ? 0.45
+              : Math.max(0.6, dist * 0.45);
+      bus.speed += (desiredSpd - bus.speed) * Math.min(1, 5.5 * dt);
+      bus.s += Math.min(Math.max(0, dist + 0.5), Math.max(0, bus.speed * dt));
+
+      // Dedicated smooth bus-bay merge steering (never stalls laterally at low speed!)
+      const mergeVel = Math.max(-2.6, Math.min(2.6, (curbLat - bus.lat) * 2.4));
+      const maxDv = 6.5 * dt;
+      const dv = mergeVel - bus.latVel;
+      bus.latVel = Math.abs(dv) <= maxDv ? mergeVel : bus.latVel + Math.sign(dv) * maxDv;
+      bus.lat = Math.max(bounds.min, Math.min(bounds.max, bus.lat + bus.latVel * dt));
+
+      const remainingDist = activeStop.s - bus.s;
+      const alignedAtCurb = Math.abs(bus.lat - curbLat) <= 0.32;
+
+      // Only stop for boarding ONCE flush at the left bus-stop curb bay (never in the middle lane!)
+      if (remainingDist <= 1.2 && alignedAtCurb) {
         bus.s = activeStop.s;
+        bus.lat = curbLat;
         bus.speed = 0;
         bus.latVel = 0;
         bus.busStopPhase = 'boarding';
-        bus.boardingTimer = 3.0;
+        bus.boardingTimer = 3.2;
 
         for (const comm of this.busCommuters) {
           if (comm.stop.id === activeStop.id && comm.state === 'waiting') {
@@ -1061,7 +1133,7 @@ export class DelhiTrafficSystem {
         }
 
         const doorS = bus.s + 2.0;
-        const doorLat = bus.lat - 1.1;
+        const doorLat = bus.lat - 1.28;
         const ds = doorS - c.s;
         const dLat = doorLat - c.lat;
         const dist = Math.hypot(ds, dLat);
@@ -1249,8 +1321,10 @@ export class DelhiTrafficSystem {
 
         if (Math.abs(bestLane - a.targetLat) > 0.4) {
           a.targetLat = bestLane;
-          // ADOPT the new clear lane as homeLat so the vehicle drives straight instead of zig-zagging back!
-          a.homeLat = bestLane;
+          // Keep DTC buses biased to the left bus lane; other vehicles adopt their clear lane cleanly
+          if (a.kind !== 'dtc_bus') {
+            a.homeLat = bestLane;
+          }
           a.laneDecisionCooldown = urgentStatic ? 0.45 : 1.5;
         }
       }
@@ -1261,10 +1335,22 @@ export class DelhiTrafficSystem {
           // CRITICAL FIX: NEVER drop speed to 0 in front of a barricade/manhole — keep rolling >= 3.8 m/s so it steers past cleanly!
           speedCap = Math.max(3.8, Math.abs(a.baseSpeed) * 0.55);
         } else if (dir > 0) {
-          speedCap = blocker.gap < 3.5 ? Math.max(0.8, blocker.speed * 0.75) : Math.max(1.0, blocker.speed * 0.95);
+          // Smoothly match speed & halt cleanly if a vehicle ahead is stopped and no overtake lane is open
+          speedCap =
+            blocker.gap < 3.2
+              ? Math.max(0, blocker.speed * 0.5)
+              : Math.max(0.4, blocker.speed * 0.92);
         } else {
           speedCap = blocker.gap < 4.5 ? 2.5 : 5.0;
         }
+      }
+    }
+
+    if (!blocker && a.kind === 'dtc_bus' && a.laneDecisionCooldown <= 0) {
+      const leftBusLane = Math.max(bounds.min, Math.min(bounds.max, bounds.min + 0.15));
+      if (Math.abs(a.targetLat - leftBusLane) > 0.45 && !findForwardBlocker(leftBusLane, 0.7)) {
+        a.targetLat = leftBusLane;
+        a.laneDecisionCooldown = 1.2;
       }
     }
 
@@ -1338,27 +1424,61 @@ export class DelhiTrafficSystem {
       }
     }
 
-    // 2. AI vs AI bumper spacing
+    // 2. Smooth MTV AI-vs-AI separation (ZERO sudden teleporting or side-by-side glitch snapping!)
     const n = this.actors.length;
     for (let i = 0; i < n; i++) {
       const a = this.actors[i];
-      if (a.blasted || a.kind === 'dog') continue;
+      if (a.blasted || !a.mesh.visible || a.kind === 'dog') continue;
       for (let j = i + 1; j < n; j++) {
         const b = this.actors[j];
-        if (b.blasted || b.kind === 'dog') continue;
+        if (b.blasted || !b.mesh.visible || b.kind === 'dog') continue;
 
         const ds = a.s - b.s;
         const dLat = a.lat - b.lat;
-        const hitLen = a.halfLen + b.halfLen + 0.35;
-        const hitW = a.visualHalfWidth + b.visualHalfWidth + 0.15;
-        if (Math.abs(ds) >= hitLen || Math.abs(dLat) >= hitW) continue;
+        const hitLen = a.halfLen + b.halfLen + 0.32;
+        const hitW = a.visualHalfWidth + b.visualHalfWidth + 0.18;
+        const penS = hitLen - Math.abs(ds);
+        const penLat = hitW - Math.abs(dLat);
+        if (penS <= 0 || penLat <= 0) continue;
 
-        if (a.baseSpeed > 0 && b.baseSpeed > 0) {
+        const aStatic = a.kind === 'dtc_bus' || a.kind === 'cow' || Math.abs(a.speed) < 0.2;
+        const bStatic = b.kind === 'dtc_bus' || b.kind === 'cow' || Math.abs(b.speed) < 0.2;
+
+        if (penLat < penS * 1.1) {
+          // Side-by-side graze -> gently ease laterally apart (capped at 0.11m/step = butter smooth!)
+          const pushDir = dLat >= 0 ? 1 : -1;
+          const step = Math.min(penLat * 0.55 + 0.02, 0.11);
+          const sampleA = sampleTrack(a.s);
+          const sampleB = sampleTrack(b.s);
+          const boundsA = this.getStrictBounds(a.visualHalfWidth, sampleA.halfWidth);
+          const boundsB = this.getStrictBounds(b.visualHalfWidth, sampleB.halfWidth);
+
+          if (!aStatic) {
+            a.lat = Math.max(boundsA.min, Math.min(boundsA.max, a.lat + pushDir * step));
+            a.targetLat = Math.max(boundsA.min, Math.min(boundsA.max, a.lat + pushDir * 0.65));
+            a.homeLat = a.targetLat;
+          }
+          if (!bStatic) {
+            b.lat = Math.max(boundsB.min, Math.min(boundsB.max, b.lat - pushDir * step));
+            b.targetLat = Math.max(boundsB.min, Math.min(boundsB.max, b.lat - pushDir * 0.65));
+            b.homeLat = b.targetLat;
+          }
+        } else if (a.baseSpeed > 0 && b.baseSpeed > 0) {
+          // Genuine nose-to-tail overlap -> smoothly match speed & cap separation step (never jump 3m!)
           const trailing = a.s < b.s ? a : b;
           const lead = a.s < b.s ? b : a;
-          trailing.s = lead.s - hitLen - 0.05;
-          trailing.speed = Math.min(trailing.speed, Math.max(0, lead.speed));
+          const backStep = Math.min(penS + 0.04, 0.22);
+          trailing.s -= backStep;
+          trailing.speed = Math.min(trailing.speed, Math.max(0, lead.speed - 0.3));
+          // Gently steer trailing vehicle into an open adjacent lane
+          const sampleT = sampleTrack(trailing.s);
+          const boundsT = this.getStrictBounds(trailing.visualHalfWidth, sampleT.halfWidth);
+          const passSign = lead.lat > 0 ? -1 : 1;
+          const passLat = Math.max(boundsT.min, Math.min(boundsT.max, lead.lat + passSign * (hitW + 0.55)));
+          trailing.targetLat = passLat;
+          trailing.homeLat = passLat;
         } else {
+          // Opposing pair (SUV vs forward vehicle): non-bus eases smoothly toward open curb
           const mover = a.kind === 'dtc_bus' ? b : a;
           const fixed = mover === a ? b : a;
           const sample = sampleTrack(mover.s);
@@ -1493,7 +1613,8 @@ export class DelhiTrafficSystem {
           }
           if (speedCap !== null) desiredSpeed = Math.min(desiredSpeed, speedCap);
           a.speed += (desiredSpeed - a.speed) * Math.min(1, 4.5 * dt);
-          a.s = Math.min(PHYSICS.TRACK_LENGTH + 28, a.s + a.speed * dt);
+          a.s += a.speed * dt;
+          if (a.s > PHYSICS.TRACK_LENGTH + 72) a.mesh.visible = false;
           this.stepLateralKinematic(a, dt, sample.halfWidth, maneuveringAroundStatic);
         } else if (a.kind === 'wrong_suv') {
           const distAhead = a.s - curS;
@@ -1506,13 +1627,19 @@ export class DelhiTrafficSystem {
             a.latVel *= 0.85;
           }
           if (a.highBeamMats) {
-            const flash = Math.sin(timeSec * 22 + a.id) > 0 ? 0xffffff : 0xffe08a;
-            for (const m of a.highBeamMats) m.color.setHex(flash);
+            const on = Math.sin(timeSec * 22 + a.id) > 0;
+            const flash = on ? 0xffffff : 0xffdf99;
+            for (const m of a.highBeamMats) {
+              m.color.setHex(flash);
+              m.emissive.setHex(flash);
+              m.emissiveIntensity = on ? 4.2 : 1.5;
+            }
           }
         } else {
           const desiredSpd = speedCap !== null ? Math.min(a.baseSpeed, speedCap) : a.baseSpeed;
           a.speed += (desiredSpd - a.speed) * Math.min(1, 4.2 * dt);
-          a.s = Math.min(PHYSICS.TRACK_LENGTH + 45, a.s + a.speed * dt);
+          a.s += a.speed * dt;
+          if (a.s > PHYSICS.TRACK_LENGTH + 72) a.mesh.visible = false;
           this.stepLateralKinematic(a, dt, sample.halfWidth, maneuveringAroundStatic);
         }
       } else if (a.kind === 'cow') {
@@ -1654,21 +1781,19 @@ export class DelhiTrafficSystem {
   private createDtcBusMesh(isGreenNonAc = false): {
     mesh: THREE.Group;
     doorMesh: THREE.Mesh;
-    blinkMats: THREE.MeshBasicMaterial[];
+    blinkMats: THREE.MeshStandardMaterial[];
     boardingSign: THREE.Mesh;
     riderMeshes: THREE.Mesh[];
   } {
     const g = new THREE.Group();
+    const pbr = this.textures.pbr;
+    g.add(createContactShadowMesh(pbr.contactShadow, 3.6, 9.6, 0.85));
+
     const mainColor = isGreenNonAc ? 0x1d8348 : PALETTE.dtcBusRed;
-    const bodyMat = new THREE.MeshToonMaterial({ color: mainColor, gradientMap: this.textures.toonGradient });
-    const creamMat = new THREE.MeshToonMaterial({ color: 0xf4eee0, gradientMap: this.textures.toonGradient });
-    const glassMat = new THREE.MeshToonMaterial({
-      color: 0x26353d,
-      gradientMap: this.textures.toonGradient,
-      transparent: true,
-      opacity: 0.78,
-    });
-    const wheelMat = new THREE.MeshToonMaterial({ color: 0x201e1c, gradientMap: this.textures.toonGradient });
+    const bodyMat = createAutoPaintMat(mainColor, pbr, { roughness: 0.28, metalness: 0.22, clearcoat: 0.9 });
+    const creamMat = createAutoPaintMat(0xf4eee0, pbr, { roughness: 0.32, metalness: 0.14, clearcoat: 0.85 });
+    const glassMat = createGlassMat(0x22323b, 0.78, 2.2);
+    const wheelMat = createMattePbrMat(0x1f1d1b, pbr, 'rubber');
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(2.52, 2.75, 8.4), bodyMat);
     body.position.y = 1.72;
@@ -1686,14 +1811,14 @@ export class DelhiTrafficSystem {
 
     const interiorGlow = new THREE.Mesh(
       new THREE.BoxGeometry(0.1, 1.95, 1.15),
-      new THREE.MeshBasicMaterial({ color: 0xffe4a1 })
+      createHdrEmissiveMat(0xffe099, 2.2)
     );
     interiorGlow.position.set(-1.24, 1.4, -2.2);
     g.add(interiorGlow);
 
     const doorMesh = new THREE.Mesh(
       new THREE.BoxGeometry(0.14, 1.96, 1.22),
-      new THREE.MeshToonMaterial({ color: 0x3b444b, gradientMap: this.textures.toonGradient })
+      createMetalMat(0x3b444b, pbr, 0.36, 0.65)
     );
     doorMesh.position.set(-1.28, 1.4, -2.2);
     g.add(doorMesh);
@@ -1718,19 +1843,19 @@ export class DelhiTrafficSystem {
     boardTex.colorSpace = THREE.SRGBColorSpace;
     const boardingSign = new THREE.Mesh(
       new THREE.BoxGeometry(2.2, 0.52, 0.14),
-      new THREE.MeshBasicMaterial({ map: boardTex })
+      new THREE.MeshStandardMaterial({ map: boardTex, emissive: new THREE.Color(0xf4c430), emissiveMap: boardTex, emissiveIntensity: 0.75, roughness: 0.35 })
     );
     boardingSign.position.set(0, 3.45, 3.2);
     boardingSign.visible = false;
     g.add(boardingSign);
 
-    const destBoard = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.36, 0.1), new THREE.MeshBasicMaterial({ color: 0xffb703 }));
+    const destBoard = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.36, 0.1), createHdrEmissiveMat(0xffb703, 2.8));
     destBoard.position.set(0, 2.82, -4.22);
     g.add(destBoard);
 
-    const blinkMats: THREE.MeshBasicMaterial[] = [];
+    const blinkMats: THREE.MeshStandardMaterial[] = [];
     for (const [bx, by, bz] of [[-1.12, 0.95, 4.23], [-1.12, 0.95, -4.23], [-1.29, 2.75, -1.2]]) {
-      const bm = new THREE.MeshBasicMaterial({ color: 0x5c3e12 });
+      const bm = createHdrEmissiveMat(0x3b2609, 0.1);
       blinkMats.push(bm);
       const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.16), bm);
       lamp.position.set(bx, by, bz);
@@ -1743,7 +1868,7 @@ export class DelhiTrafficSystem {
     for (let i = 0; i < 6; i++) {
       const rm = new THREE.Mesh(
         riderGeo,
-        new THREE.MeshBasicMaterial({ color: riderColors[i % riderColors.length] })
+        createMattePbrMat(riderColors[i % riderColors.length], pbr, 'fabric')
       );
       rm.position.set(0, 2.02, -0.6 + i * 0.88);
       rm.visible = i < 2;
@@ -1782,9 +1907,11 @@ export class DelhiTrafficSystem {
       g.add(ring);
     }
 
-    const shirtMat = new THREE.MeshToonMaterial({ color: shirtColor, gradientMap: this.textures.toonGradient });
-    const pantsMat = new THREE.MeshToonMaterial({ color: 0x262a30, gradientMap: this.textures.toonGradient });
-    const skinMat = new THREE.MeshToonMaterial({ color: 0xa06b48, gradientMap: this.textures.toonGradient });
+    const pbr = this.textures.pbr;
+    g.add(createContactShadowMesh(pbr.contactShadow, 0.95, 0.95, 0.65));
+    const shirtMat = createMattePbrMat(shirtColor, pbr, 'fabric');
+    const pantsMat = createMattePbrMat(0x262a30, pbr, 'fabric');
+    const skinMat = createMattePbrMat(0xa06b48, pbr, 'organic', { roughness: 0.72 });
 
     const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.68, 0.18), pantsMat);
     leftLeg.position.set(-0.11, 0.34, 0);
@@ -1805,11 +1932,13 @@ export class DelhiTrafficSystem {
     return { mesh: g, leftLeg, rightLeg, arm };
   }
 
-  private createWrongSideSuvMesh(): { mesh: THREE.Group; beamMats: THREE.MeshBasicMaterial[] } {
+  private createWrongSideSuvMesh(): { mesh: THREE.Group; beamMats: THREE.MeshStandardMaterial[] } {
     const g = new THREE.Group();
-    const whiteMat = new THREE.MeshToonMaterial({ color: 0xf7f5f0, gradientMap: this.textures.toonGradient });
-    const glassMat = new THREE.MeshToonMaterial({ color: 0x1e2529, gradientMap: this.textures.toonGradient });
-    const wheelMat = new THREE.MeshToonMaterial({ color: 0x201e1c, gradientMap: this.textures.toonGradient });
+    const pbr = this.textures.pbr;
+    g.add(createContactShadowMesh(pbr.contactShadow, 2.9, 5.4, 0.84));
+    const whiteMat = createAutoPaintMat(0xf4f2ed, pbr, { roughness: 0.22, metalness: 0.28, clearcoat: 1.0 });
+    const glassMat = createGlassMat(0x182026, 0.95, 2.5);
+    const wheelMat = createMattePbrMat(0x1f1d1b, pbr, 'rubber');
 
     const lower = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.9, 4.4), whiteMat);
     lower.position.y = 0.82;
@@ -1826,9 +1955,9 @@ export class DelhiTrafficSystem {
     tint.position.set(0, 1.55, 0.2);
     g.add(tint);
 
-    const beamMats: THREE.MeshBasicMaterial[] = [];
+    const beamMats: THREE.MeshStandardMaterial[] = [];
     for (const sx of [-0.65, 0.65]) {
-      const bm = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const bm = createHdrEmissiveMat(0xffffff, 3.6);
       beamMats.push(bm);
       const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.14), bm);
       lamp.position.set(sx, 0.92, -2.22);
@@ -1847,9 +1976,11 @@ export class DelhiTrafficSystem {
 
   private createAutoMesh(): THREE.Group {
     const g = new THREE.Group();
-    const greenMat = new THREE.MeshToonMaterial({ color: PALETTE.autoGreen, gradientMap: this.textures.toonGradient });
-    const yellowMat = new THREE.MeshToonMaterial({ color: PALETTE.autoYellow, gradientMap: this.textures.toonGradient });
-    const wheelMat = new THREE.MeshToonMaterial({ color: 0x201e1c, gradientMap: this.textures.toonGradient });
+    const pbr = this.textures.pbr;
+    g.add(createContactShadowMesh(pbr.contactShadow, 2.05, 3.2, 0.8));
+    const greenMat = createAutoPaintMat(PALETTE.autoGreen, pbr, { roughness: 0.28, metalness: 0.22, clearcoat: 0.9 });
+    const yellowMat = createAutoPaintMat(PALETTE.autoYellow, pbr, { roughness: 0.34, metalness: 0.14, clearcoat: 0.78 });
+    const wheelMat = createMattePbrMat(0x1f1d1b, pbr, 'rubber');
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.85, 2.4), greenMat);
     body.position.y = 0.72;
@@ -1874,9 +2005,11 @@ export class DelhiTrafficSystem {
 
   private createDeliveryScooterMesh(): THREE.Group {
     const g = new THREE.Group();
-    const bodyMat = new THREE.MeshToonMaterial({ color: 0x2d4b73, gradientMap: this.textures.toonGradient });
-    const bagMat = new THREE.MeshToonMaterial({ color: 0xe63946, gradientMap: this.textures.toonGradient });
-    const riderMat = new THREE.MeshToonMaterial({ color: 0x2a2724, gradientMap: this.textures.toonGradient });
+    const pbr = this.textures.pbr;
+    g.add(createContactShadowMesh(pbr.contactShadow, 1.15, 2.2, 0.74));
+    const bodyMat = createAutoPaintMat(0x2d4b73, pbr, { roughness: 0.3, metalness: 0.3, clearcoat: 0.85 });
+    const bagMat = createMattePbrMat(0xe63946, pbr, 'fabric', { roughness: 0.62 });
+    const riderMat = createMattePbrMat(0x2a2724, pbr, 'fabric');
 
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.56, 1.65), bodyMat);
     chassis.position.y = 0.48;
@@ -1897,9 +2030,11 @@ export class DelhiTrafficSystem {
 
   private createCowMesh(): THREE.Group {
     const g = new THREE.Group();
-    const creamMat = new THREE.MeshToonMaterial({ color: 0xf4ece0, gradientMap: this.textures.toonGradient });
-    const spotMat = new THREE.MeshToonMaterial({ color: 0x7a573e, gradientMap: this.textures.toonGradient });
-    const hornMat = new THREE.MeshToonMaterial({ color: 0x3b332c, gradientMap: this.textures.toonGradient });
+    const pbr = this.textures.pbr;
+    g.add(createContactShadowMesh(pbr.contactShadow, 1.65, 2.65, 0.78));
+    const creamMat = createMattePbrMat(0xf4ece0, pbr, 'organic', { roughness: 0.86 });
+    const spotMat = createMattePbrMat(0x7a573e, pbr, 'organic', { roughness: 0.88 });
+    const hornMat = createMattePbrMat(0x3b332c, pbr, 'organic', { roughness: 0.52 });
 
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.82, 1.85), creamMat);
     torso.position.set(0, 1.08, 0);
@@ -1937,7 +2072,9 @@ export class DelhiTrafficSystem {
 
   private createStrayDogMesh(): THREE.Group {
     const g = new THREE.Group();
-    const furMat = new THREE.MeshToonMaterial({ color: 0xc59356, gradientMap: this.textures.toonGradient });
+    const pbr = this.textures.pbr;
+    g.add(createContactShadowMesh(pbr.contactShadow, 0.75, 1.15, 0.65));
+    const furMat = createMattePbrMat(0xc59356, pbr, 'organic', { roughness: 0.88 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.78), furMat);
     body.position.set(0, 0.42, 0);
     addInkOutline(body, 0.08);
@@ -1957,9 +2094,11 @@ export class DelhiTrafficSystem {
     rightArm: THREE.Mesh;
   } {
     const g = new THREE.Group();
-    const shirtMat = new THREE.MeshToonMaterial({ color: shirtColor, gradientMap: this.textures.toonGradient });
-    const pantsMat = new THREE.MeshToonMaterial({ color: 0x2b2d30, gradientMap: this.textures.toonGradient });
-    const skinMat = new THREE.MeshToonMaterial({ color: 0x9f6b47, gradientMap: this.textures.toonGradient });
+    const pbr = this.textures.pbr;
+    g.add(createContactShadowMesh(pbr.contactShadow, 0.92, 0.92, 0.64));
+    const shirtMat = createMattePbrMat(shirtColor, pbr, 'fabric');
+    const pantsMat = createMattePbrMat(0x2b2d30, pbr, 'fabric');
+    const skinMat = createMattePbrMat(0x9f6b47, pbr, 'organic', { roughness: 0.74 });
 
     const legs = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.72, 0.24), pantsMat);
     legs.position.y = 0.36;

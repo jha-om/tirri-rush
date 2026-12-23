@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GALI_SHORTCUT, PALETTE, PHYSICS, SECTORS } from './constants';
 import { SeededRng } from './rng';
+import { createMattePbrMat, createMetalMat } from './pbrMaterials';
 import { addInkOutline, type ProceduralTextureBundle } from './textures';
 import type { TrackHazard, TrackSample } from './types';
 
@@ -48,7 +49,7 @@ export function isInsideGaliShortcut(s: number, lat: number): boolean {
 }
 
 export function sampleTrack(s: number): TrackSample {
-  const clampedS = Math.max(-25, Math.min(PHYSICS.TRACK_LENGTH + 75, s));
+  const clampedS = Math.max(-25, Math.min(PHYSICS.TRACK_LENGTH + 180, s));
   const eps = 0.5;
   const x = curveX(clampedS);
   const y = elevationY(clampedS);
@@ -91,8 +92,14 @@ export interface MetroViaductSample {
   groundY: number;
   z: number;
   heading: number;
+  pitch: number;
   pillarX: number;
   pillarZ: number;
+}
+
+function smoothMax(a: number, b: number, k = 2.0): number {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.max(a, b) + h * h * k * 0.25;
 }
 
 /**
@@ -101,25 +108,26 @@ export interface MetroViaductSample {
  * elevates cleanly alongside ITO Flyover -> vanishes past Connaught Place into golden haze.
  */
 export function sampleMetroViaduct(s: number): MetroViaductSample {
-  const clamped = Math.max(100, Math.min(1460, s));
+  const clamped = Math.max(100, Math.min(1490, s));
   const computePt = (sv: number) => {
     const road = sampleTrack(sv);
     const cosH = Math.cos(road.heading);
     const sinH = Math.sin(road.heading);
 
-    // Sweeps in from far-left (-14.5m) behind S1 shops to -(halfWidth + 2.2m) in S2,
-    // steps smoothly outward to -(halfWidth + 6.4m) past ITO Flyover parapets,
-    // then glides left behind CP colonnades (-17m) into the distant horizon haze!
+    // 1. S1 -> S2: sweeps in cleanly behind shops to hug the Metro Pillar Corridor
+    // 2. S2 -> S3: steps gently outward past ITO Flyover parapets
+    // 3. S3 -> S4: transitions smoothly BEFORE s=1114 (where CP colonnades begin) to sit
+    //    cleanly behind the outer Georgian colonnade wall (zero building intersection or S-kink!)
     const s1In = smoothstep(180, 345, sv);
-    const s3Out = smoothstep(715, 790, sv);
-    const s4Out = smoothstep(1065, 1180, sv);
+    const s3Out = smoothstep(715, 795, sv);
+    const s4Out = smoothstep(980, 1105, sv);
 
-    const extraOffset = (1 - s1In) * 11.8 + s3Out * 4.8 + s4Out * 11.0;
+    const extraOffset = (1 - s1In) * 11.8 + s3Out * 4.6 + s4Out * 10.5;
     const pillarOff = road.halfWidth + 2.55 + extraOffset;
-    // Center viaduct box-girder DIRECTLY over pier caps so concrete pier -> cap -> box-girder is 100% flush!
     const deckOff = pillarOff;
 
-    const deckY = Math.max(10.6, road.y + 7.4);
+    // C-infinity smooth elevation curve — zero vertical crease on flyover descent!
+    const deckY = smoothMax(11.0, road.y + 7.4, 2.0);
     return {
       x: road.x - cosH * deckOff,
       deckY,
@@ -132,7 +140,12 @@ export function sampleMetroViaduct(s: number): MetroViaductSample {
 
   const p0 = computePt(clamped);
   const p1 = computePt(clamped + 1.5);
-  const heading = Math.atan2(p1.x - p0.x, -(p1.z - p0.z));
+  const dx = p1.x - p0.x;
+  const dz = p1.z - p0.z;
+  const dy = p1.deckY - p0.deckY;
+  const horiz = Math.max(0.001, Math.hypot(dx, dz));
+  const heading = Math.atan2(dx, -dz);
+  const pitch = Math.atan2(dy, horiz);
 
   return {
     s: clamped,
@@ -141,6 +154,7 @@ export function sampleMetroViaduct(s: number): MetroViaductSample {
     groundY: p0.groundY,
     z: p0.z,
     heading,
+    pitch,
     pillarX: p0.pillarX,
     pillarZ: p0.pillarZ,
   };
@@ -224,9 +238,14 @@ export class DelhiTrack {
     geo.computeVertexNormals();
 
     const mat = this.trackMat(
-      new THREE.MeshToonMaterial({
+      new THREE.MeshStandardMaterial({
         map: textures.asphalt,
-        gradientMap: textures.toonGradient,
+        normalMap: textures.pbr.asphaltNormal,
+        normalScale: new THREE.Vector2(0.28, 0.28),
+        roughnessMap: textures.pbr.asphaltRoughness,
+        roughness: 1.0,
+        metalness: 0.02,
+        envMapIntensity: 0.42,
       })
     );
 
@@ -243,9 +262,14 @@ export class DelhiTrack {
     const shoulderW = 4.5;
 
     const mat = this.trackMat(
-      new THREE.MeshToonMaterial({
+      new THREE.MeshStandardMaterial({
         map: textures.shoulder,
-        gradientMap: textures.toonGradient,
+        normalMap: textures.pbr.concreteNormal,
+        normalScale: new THREE.Vector2(0.65, 0.65),
+        roughnessMap: textures.pbr.concreteRoughness,
+        roughness: 1.0,
+        metalness: 0.02,
+        envMapIntensity: 0.65,
       })
     );
 
@@ -314,12 +338,7 @@ export class DelhiTrack {
 
   /** Paved tight brick alley for Sector 1 Chandni Chowk Gali Shortcut. */
   private buildGaliShortcutPavement(textures: ProceduralTextureBundle): void {
-    const mat = this.trackMat(
-      new THREE.MeshToonMaterial({
-        color: 0x62584d,
-        gradientMap: textures.toonGradient,
-      })
-    );
+    const mat = this.trackMat(createMattePbrMat(0x62584d, textures.pbr, 'concrete'));
     const tileGeo = this.trackGeo(new THREE.PlaneGeometry(GALI_SHORTCUT.halfWidth * 2 + 0.8, 7.5));
     tileGeo.rotateX(-Math.PI * 0.5);
 
@@ -333,12 +352,7 @@ export class DelhiTrack {
   }
 
   private buildGantriesAndFinish(textures: ProceduralTextureBundle): void {
-    const steelMat = this.trackMat(
-      new THREE.MeshToonMaterial({
-        color: PALETTE.metroConcrete,
-        gradientMap: textures.toonGradient,
-      })
-    );
+    const steelMat = this.trackMat(createMetalMat(0x9ea2a6, textures.pbr, 0.34, 0.78));
     const poleGeo = this.trackGeo(new THREE.BoxGeometry(0.45, 7.4, 0.45));
 
     // Authentic textured PWD overhead gantries marking Sectors 2, 3, and 4
@@ -362,17 +376,14 @@ export class DelhiTrack {
       const signTex = textures.pwdGantries[gantryIdx % textures.pwdGantries.length];
       gantryIdx += 1;
       const signFaceMat = this.trackMat(
-        new THREE.MeshToonMaterial({
+        new THREE.MeshStandardMaterial({
           map: signTex,
-          gradientMap: textures.toonGradient,
+          roughness: 0.42,
+          metalness: 0.16,
+          envMapIntensity: 1.0,
         })
       );
-      const signBackMat = this.trackMat(
-        new THREE.MeshToonMaterial({
-          color: 0x2a352f,
-          gradientMap: textures.toonGradient,
-        })
-      );
+      const signBackMat = this.trackMat(createMetalMat(0x3a423e, textures.pbr, 0.48, 0.65));
       const signBoard = new THREE.Mesh(
         this.trackGeo(new THREE.BoxGeometry(span + 0.8, 1.85, 0.32)),
         [signBackMat, signBackMat, signBackMat, signBackMat, signFaceMat, signFaceMat]
@@ -391,9 +402,7 @@ export class DelhiTrack {
     finGroup.rotation.y = -fin.heading;
 
     const finSpan = fin.halfWidth * 2 + 1.8;
-    const finPoleMat = this.trackMat(
-      new THREE.MeshToonMaterial({ color: PALETTE.pwdGreen, gradientMap: textures.toonGradient })
-    );
+    const finPoleMat = this.trackMat(createMetalMat(PALETTE.pwdGreen, textures.pbr, 0.36, 0.6));
     const finLeft = new THREE.Mesh(poleGeo, finPoleMat);
     finLeft.position.set(-finSpan * 0.5, 3.7, 0);
     addInkOutline(finLeft, 0.04);
@@ -402,9 +411,12 @@ export class DelhiTrack {
     addInkOutline(finRight, 0.04);
 
     const bannerMat = this.trackMat(
-      new THREE.MeshToonMaterial({
+      new THREE.MeshStandardMaterial({
         map: textures.finishBanner,
-        gradientMap: textures.toonGradient,
+        normalMap: textures.pbr.fabricNormal,
+        normalScale: new THREE.Vector2(0.35, 0.35),
+        roughness: 0.85,
+        metalness: 0.02,
         side: THREE.DoubleSide,
       })
     );
@@ -421,35 +433,45 @@ export class DelhiTrack {
     const rng = new SeededRng(PHYSICS.TRACK_SEED);
     let nextId = 1;
 
-    const craterPitMat = this.trackMat(
-      new THREE.MeshToonMaterial({ color: PALETTE.potholePit, gradientMap: textures.toonGradient })
-    );
-    const craterRimMat = this.trackMat(
-      new THREE.MeshToonMaterial({ color: PALETTE.potholeRim, gradientMap: textures.toonGradient })
-    );
+    const craterPitMat = this.trackMat(createMattePbrMat(PALETTE.potholePit, textures.pbr, 'concrete', { roughness: 0.96 }));
+    const craterRimMat = this.trackMat(createMattePbrMat(PALETTE.potholeRim, textures.pbr, 'concrete'));
+    // Physically accurate reflective water puddles mirroring the golden-hour HDRI sky & sun!
     const puddleMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
+      new THREE.MeshPhysicalMaterial({
         map: textures.puddle,
+        normalMap: textures.pbr.puddleNormal,
+        normalScale: new THREE.Vector2(0.26, 0.26),
+        roughness: 0.05,
+        metalness: 0.16,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.03,
+        reflectivity: 0.98,
+        envMapIntensity: 2.5,
         transparent: true,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
       })
     );
-    const branchBarkMat = this.trackMat(
-      new THREE.MeshToonMaterial({ color: 0x5d4129, gradientMap: textures.toonGradient })
-    );
-    const leafMat = this.trackMat(
-      new THREE.MeshToonMaterial({ color: 0x3b8a3e, gradientMap: textures.toonGradient })
-    );
+    const branchBarkMat = this.trackMat(createMattePbrMat(0x5d4129, textures.pbr, 'wood'));
+    const leafMat = this.trackMat(createMattePbrMat(0x3b8a3e, textures.pbr, 'organic', { roughness: 0.78 }));
     const speedBreakerMat = this.trackMat(
-      new THREE.MeshToonMaterial({
+      new THREE.MeshStandardMaterial({
         map: textures.speedBreaker,
-        gradientMap: textures.toonGradient,
+        normalMap: textures.pbr.asphaltNormal,
+        normalScale: new THREE.Vector2(0.4, 0.4),
+        roughness: 0.66,
+        metalness: 0.04,
       })
     );
     const barrierMat = this.trackMat(
-      new THREE.MeshToonMaterial({
+      new THREE.MeshStandardMaterial({
         map: textures.jerseyBarrier,
-        gradientMap: textures.toonGradient,
+        normalMap: textures.pbr.concreteNormal,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughnessMap: textures.pbr.concreteRoughness,
+        roughness: 1.0,
+        metalness: 0.03,
       })
     );
 
@@ -577,7 +599,7 @@ export class DelhiTrack {
 
     for (let s = 48; s < PHYSICS.TRACK_LENGTH - 32; s += rng.range(24, 38)) {
       if (this.hazards.some((h) => Math.abs(h.s - s) < 13)) continue;
-      if ([235, 455, 695, 980, 1230, 132, 365, 599, 1185].some((ms) => Math.abs(ms - s) < 18)) continue;
+      if ([165, 235, 305, 455, 540, 695, 790, 980, 1055, 1155, 1230, 132, 365, 599, 1185].some((ms) => Math.abs(ms - s) < 15)) continue;
 
       const sample = sampleTrack(s);
       const isMonsoonSector = sample.sectorIndex === 1;

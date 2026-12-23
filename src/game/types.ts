@@ -1,3 +1,4 @@
+import type { GraphicsQuality } from './aaaPipeline';
 import type { SkinId } from './constants';
 
 export type GamePhase = 'title' | 'racing' | 'finished';
@@ -97,6 +98,7 @@ export interface PassengerTicket {
   distMeters: number;
   fare: number;
   nearStop: boolean;
+  inDropZone: boolean;
   missedStop: boolean;
 }
 
@@ -183,6 +185,7 @@ export interface HudSnapshot {
   autoThrottle: boolean;
   muted: boolean;
   audioActive: boolean;
+  graphicsQuality: GraphicsQuality;
   mudStampId: number;
   callout: CalloutEvent | null;
   sectorDelta: SectorDeltaEvent | null;

@@ -35,13 +35,13 @@ export class VfxPoolSystem {
   private puffCursor = 0;
   private debrisCursor = 0;
 
-  private readonly sparkGold = new THREE.Color(0xffc93c);
-  private readonly sparkElectric = new THREE.Color(0xb8ecff);
+  private readonly sparkGold = new THREE.Color(2.8, 1.9, 0.35);
+  private readonly sparkElectric = new THREE.Color(0.95, 2.2, 3.2);
   private readonly dustOchre = new THREE.Color(0xb89c78);
   private readonly mudBrown = new THREE.Color(0x5d4a35);
   private readonly smokeGray = new THREE.Color(0xe6dccb);
-  private readonly boomMarigold = new THREE.Color(0xff8c1a);
-  private readonly boomCream = new THREE.Color(0xfff1c9);
+  private readonly boomMarigold = new THREE.Color(2.2, 0.85, 0.12);
+  private readonly boomCream = new THREE.Color(3.2, 2.6, 1.6);
   private readonly boomCharcoal = new THREE.Color(0x2a2623);
   private readonly debrisColors = [
     new THREE.Color(0x24211f), // loose tire / dark iron
@@ -61,13 +61,13 @@ export class VfxPoolSystem {
       sparkCount
     );
     this.puffMesh = new THREE.InstancedMesh(
-      new THREE.DodecahedronGeometry(0.28, 0),
-      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      new THREE.DodecahedronGeometry(0.28, 1),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0.0, envMapIntensity: 0.8 }),
       puffCount
     );
     this.debrisMesh = new THREE.InstancedMesh(
       new THREE.BoxGeometry(0.28, 0.14, 0.34),
-      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.55, envMapIntensity: 1.3 }),
       debrisCount
     );
 

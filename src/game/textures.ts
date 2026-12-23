@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { PALETTE, type TirriSkin } from './constants';
+import { type TirriSkin } from './constants';
+import { createPbrSurfaceMaps, type PbrSurfaceMaps } from './pbrMaps';
 import { SeededRng } from './rng';
 
 export interface ProceduralTextureBundle {
@@ -20,6 +21,7 @@ export interface ProceduralTextureBundle {
   galiSign: THREE.CanvasTexture;
   dvdFaceplate: THREE.CanvasTexture;
   speakerJali: THREE.CanvasTexture;
+  pbr: PbrSurfaceMaps;
   dispose: () => void;
 }
 
@@ -698,6 +700,7 @@ export function createProceduralTextures(skins: readonly TirriSkin[]): Procedura
   const galiSign = createGaliSignTexture();
   const dvdFaceplate = createDvdFaceplateTexture();
   const speakerJali = createSpeakerJaliTexture();
+  const pbr = createPbrSurfaceMaps();
 
   return {
     toonGradient,
@@ -717,6 +720,7 @@ export function createProceduralTextures(skins: readonly TirriSkin[]): Procedura
     galiSign,
     dvdFaceplate,
     speakerJali,
+    pbr,
     dispose() {
       toonGradient.dispose();
       asphalt.dispose();
@@ -735,21 +739,21 @@ export function createProceduralTextures(skins: readonly TirriSkin[]): Procedura
       galiSign.dispose();
       dvdFaceplate.dispose();
       speakerJali.dispose();
+      pbr.dispose();
     },
   };
 }
 
+/**
+ * AAA PBR upgrade: replaces legacy cel-shaded black inverted-hull outlines with
+ * clean hardware shadow casting & receiving (also cuts scene draw calls nearly in half!).
+ */
 export function addInkOutline(
   mesh: THREE.Mesh,
-  scalePadding = 0.045,
-  color: number = PALETTE.inkOutline
+  _scalePadding = 0.045,
+  _color?: number
 ): THREE.Mesh {
-  const outlineMat = new THREE.MeshBasicMaterial({
-    color,
-    side: THREE.BackSide,
-  });
-  const outline = new THREE.Mesh(mesh.geometry, outlineMat);
-  outline.scale.setScalar(1 + scalePadding);
-  mesh.add(outline);
-  return outline;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
 }

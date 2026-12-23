@@ -16,6 +16,7 @@ interface HudProps {
   onSelectSkin: (skinId: SkinId) => void;
   onToggleAutoThrottle: () => void;
   onToggleMute: () => void;
+  onCycleGraphicsQuality: () => void;
   onFireScooter: () => void;
   onHonk: () => void;
   onToggleDvdAttached: () => void;
@@ -63,6 +64,7 @@ export function Hud({
   onSelectSkin,
   onToggleAutoThrottle,
   onToggleMute,
+  onCycleGraphicsQuality,
   onFireScooter,
   onHonk,
   onToggleDvdAttached,
@@ -127,6 +129,14 @@ export function Hud({
             >
               CONTROLS
             </button>
+            <button
+              type="button"
+              className="icon-stamp"
+              onClick={onCycleGraphicsQuality}
+              title="Switch AAA Graphics Preset (HIGH / ULTRA / FAST)"
+            >
+              GFX: {snapshot.graphicsQuality.toUpperCase()}
+            </button>
             <button type="button" className="icon-stamp" onClick={onToggleMute}>
               SFX: {snapshot.muted ? 'OFF' : 'ON'}
             </button>
@@ -181,7 +191,7 @@ export function Hud({
                 <div><strong>SPACE + STEER</strong> — 2-Wheel Drift Lean (charges Boost)</div>
                 <div><strong>SHIFT</strong> — Jugaad Battery Boost</div>
                 <div><strong>E / F / CLICK</strong> — Launch Collected Scooter Bomb to blast buses/rivals (+25% Boost!)</div>
-                <div><strong>SAWAARI &amp; METRO STOPS</strong> — Pick up waving passengers &amp; drop them at their Metro Station stop for ₹ fare &amp; -1.0s bonus!</div>
+                <div><strong>SAWAARI &amp; STOPS</strong> — Pick up waving passengers, listen for <em>"bhaiya rok ke chalna!"</em>, and come to a FULL STOP <strong>[S]</strong> at their Metro or Street stop for ₹ fare &amp; -1.5s bonus!</div>
                 <div><strong>H</strong> — Delhi Musical Horn (scatters cows &amp; autos!)</div>
                 <div><strong>[ / Q  •  ] / N  •  P</strong> — Tirri DVD Prev / Next / Play</div>
                 <div><strong>R</strong> — Instant Restart (&lt;150ms)</div>
@@ -288,15 +298,15 @@ export function Hud({
                 {snapshot.passengerTickets.map((tk) => (
                   <span
                     key={tk.id}
-                    className={`ticket-chip ${tk.missedStop ? 'is-missed' : tk.nearStop ? 'is-near' : ''}`}
+                    className={`ticket-chip ${tk.missedStop ? 'is-missed' : tk.inDropZone ? 'is-stop-now' : tk.nearStop ? 'is-near' : ''}`}
                     style={{ borderLeftColor: tk.destColorHex }}
                   >
                     <span className="ticket-dot" style={{ background: tk.shirtHex }} />
                     {tk.destShort}{' '}
                     {tk.missedStop
                       ? 'MISSED! REV [S]'
-                      : tk.nearStop
-                        ? 'DROP!'
+                      : tk.inDropZone
+                        ? 'STOP [S]!'
                         : `${Math.max(0, tk.distMeters)}m`}
                   </span>
                 ))}
@@ -309,6 +319,14 @@ export function Hud({
               <span className="pos-big">{snapshot.racePosition}</span>
               <span className="pos-small">/{snapshot.totalRacers}</span>
             </div>
+            <button
+              type="button"
+              className="icon-stamp hide-xs"
+              onClick={onCycleGraphicsQuality}
+              title="Switch AAA Graphics Preset (HIGH / ULTRA / FAST)"
+            >
+              GFX: {snapshot.graphicsQuality.toUpperCase()}
+            </button>
             <button type="button" className="icon-stamp hide-xs" onClick={onToggleDvdAttached} title="Toggle Tirri DVD Deck">
               DVD: {snapshot.dvd.attached ? 'ON' : 'OFF'}
             </button>

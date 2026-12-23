@@ -49,6 +49,7 @@ export class TirriPhysics {
   readonly state: TirriPhysicsState = this.createInitialState();
   private sparkEmitAccum = 0;
   private dustEmitAccum = 0;
+  private stopHoldTimer = 0;
 
   private createInitialState(): TirriPhysicsState {
     const start = trackToWorld(0, 0);
@@ -100,6 +101,7 @@ export class TirriPhysics {
     Object.assign(this.state, this.createInitialState());
     this.sparkEmitAccum = 0;
     this.dustEmitAccum = 0;
+    this.stopHoldTimer = 0;
   }
 
   addBoost(amount: number): void {
@@ -121,6 +123,37 @@ export class TirriPhysics {
   }
 
   /** Applies exact non-clipping MTV pushback from solid vehicles or cows, then syncs world coords. */
+  /**
+   * Computes exact safe lateral bounds for the player's tirri at track coordinate `s`:
+   *  - Sector 1 Gali Shortcut (s=190..262): opens left into the brick alley corridor.
+   *  - Sector 3 ITO Flyover (s=734..1110): clamps strictly INSIDE the concrete parapet guardrails
+   *    (except the ITO Metro entrance bay cutout at s=958..1002 on the right) so the tirri
+   *    can NEVER clip into or straddle the flyover walls!
+   */
+  private getPlayerLateralBounds(s: number, halfWidth: number): { minLat: number; maxLat: number; onFlyover: boolean } {
+    const inGaliWindow = s >= GALI_SHORTCUT.startS - 6 && s <= GALI_SHORTCUT.endS + 6;
+    const onFlyover = s >= 734 && s <= 1110;
+
+    if (onFlyover) {
+      // Concrete parapet inner face is at ±(halfWidth + 0.12); tirri half-width is 0.64 -> clamp at halfWidth - 0.62
+      const safeInside = halfWidth - 0.62;
+      const atItoMetroCutout = s >= 958 && s <= 1002;
+      return {
+        minLat: -safeInside,
+        maxLat: atItoMetroCutout ? halfWidth + 0.35 : safeInside,
+        onFlyover: true,
+      };
+    }
+
+    return {
+      minLat: inGaliWindow
+        ? GALI_SHORTCUT.latCenter - GALI_SHORTCUT.halfWidth + 0.45
+        : -(halfWidth + 2.0),
+      maxLat: halfWidth + 2.0,
+      onFlyover: false,
+    };
+  }
+
   applySolidPush(
     newS: number,
     newLat: number,
@@ -128,10 +161,11 @@ export class TirriPhysics {
     yawImpulse: number
   ): void {
     const st = this.state;
-    const sample = sampleTrack(newS);
-    const maxBound = sample.halfWidth + 2.2;
-    st.s = Math.max(0, newS);
-    st.lat = Math.max(-maxBound, Math.min(maxBound, newLat));
+    const clampedS = Math.max(0, newS);
+    const sample = sampleTrack(clampedS);
+    const bounds = this.getPlayerLateralBounds(clampedS, sample.halfWidth);
+    st.s = clampedS;
+    st.lat = Math.max(bounds.minLat, Math.min(bounds.maxLat, newLat));
     if (maxForwardSpeed !== null) {
       st.speed = Math.min(st.speed, maxForwardSpeed);
     }
@@ -266,6 +300,7 @@ export class TirriPhysics {
     const slopeAccel = -roadSample.slope * 9.5;
 
     if ((input.throttle || overdriveActive) && !impaired) {
+      this.stopHoldTimer = 0;
       const accel = st.speed < 0 ? PHYSICS.BRAKE_DECEL : st.isBoosting ? PHYSICS.ACCEL_BOOST : PHYSICS.ACCEL_BASE;
       if (st.speed < maxSpeed) {
         st.speed = Math.min(maxSpeed, st.speed + (accel + slopeAccel) * dt);
@@ -273,14 +308,19 @@ export class TirriPhysics {
         st.speed = Math.max(maxSpeed, st.speed - 5.5 * dt);
       }
     } else if (input.brake && !impaired) {
-      if (st.speed > 0.25) {
-        // Firm braking down to a stop first
+      if (st.speed > 0.2) {
+        // Firm braking down to a clean stop (resets brief stop-hold detent so passengers can step off!)
         st.speed = Math.max(0, st.speed - PHYSICS.BRAKE_DECEL * dt);
+        this.stopHoldTimer = 0.34;
+      } else if (this.stopHoldTimer > 0) {
+        st.speed = 0;
+        this.stopHoldTimer = Math.max(0, this.stopHoldTimer - dt);
       } else {
-        // Engage smooth Reverse Gear to back up for missed passengers!
+        // Engage smooth Reverse Gear after brief full stop
         st.speed = Math.max(PHYSICS.REVERSE_MAX_SPEED, st.speed - PHYSICS.REVERSE_ACCEL * dt);
       }
     } else {
+      this.stopHoldTimer = 0;
       const drag = impaired ? PHYSICS.COAST_DRAG * 2.2 : PHYSICS.COAST_DRAG;
       if (st.speed > 0) {
         st.speed = Math.max(0, st.speed - drag * dt + slopeAccel * 0.4 * dt);
@@ -308,19 +348,21 @@ export class TirriPhysics {
     st.s = Math.max(0, st.s + ds);
     st.lat += dLat;
 
-    const inGaliWindow = st.s >= GALI_SHORTCUT.startS - 6 && st.s <= GALI_SHORTCUT.endS + 6;
-    const minLat = inGaliWindow
-      ? GALI_SHORTCUT.latCenter - GALI_SHORTCUT.halfWidth + 0.45
-      : -(roadSample.halfWidth + 2.2);
-    const maxLat = roadSample.halfWidth + 2.2;
-    if (st.lat < minLat) {
-      st.lat = minLat;
-      st.yawOffset *= -0.25;
-      st.speed *= 0.92;
-    } else if (st.lat > maxLat) {
-      st.lat = maxLat;
-      st.yawOffset *= -0.25;
-      st.speed *= 0.92;
+    const latBounds = this.getPlayerLateralBounds(st.s, roadSample.halfWidth);
+    if (st.lat < latBounds.minLat) {
+      st.lat = latBounds.minLat;
+      st.yawOffset = Math.max(0.05, -st.yawOffset * 0.35);
+      st.speed *= latBounds.onFlyover ? 0.88 : 0.92;
+      if (latBounds.onFlyover && Math.abs(st.speed) > 3) {
+        eventsOut.push({ type: 'two_wheel_spark', x: st.worldX, y: st.worldY + 0.35, z: st.worldZ, intensity: 0.9 });
+      }
+    } else if (st.lat > latBounds.maxLat) {
+      st.lat = latBounds.maxLat;
+      st.yawOffset = Math.min(-0.05, -st.yawOffset * 0.35);
+      st.speed *= latBounds.onFlyover ? 0.88 : 0.92;
+      if (latBounds.onFlyover && Math.abs(st.speed) > 3) {
+        eventsOut.push({ type: 'two_wheel_spark', x: st.worldX, y: st.worldY + 0.35, z: st.worldZ, intensity: 0.9 });
+      }
     }
 
     const wasAirborne = st.yOffset > 0.04;

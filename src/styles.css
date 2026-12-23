@@ -1286,3 +1286,11 @@ body,
   line-height: 1.45;
   color: var(--ink);
 }
+
+
+.ticket-chip.is-stop-now {
+  background: var(--yellow);
+  color: var(--ink);
+  border-color: var(--red);
+  animation: target-pulse 0.3s ease-in-out infinite alternate;
+}

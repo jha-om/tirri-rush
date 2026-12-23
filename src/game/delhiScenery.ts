@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DELHI_STOPS, DTC_BUS_STOPS, PALETTE, PHYSICS, type BusStopDef, type MetroStopDef } from './constants';
 import { SeededRng } from './rng';
+import { createAutoPaintMat, createGlassMat, createHdrEmissiveMat, createMattePbrMat, createMetalMat } from './pbrMaterials';
 import { addInkOutline, type ProceduralTextureBundle } from './textures';
 import { sampleMetroViaduct, sampleTrack, trackToWorld } from './track';
 
@@ -33,9 +34,9 @@ export class DelhiScenery {
   private readonly mats: THREE.Material[] = [];
   private readonly texs: THREE.Texture[] = [];
 
-  // Two continuous one-way DMRC Metro Trains on twin viaduct tracks (wrap invisibly deep in fog — never bounce!)
-  private readonly metroTrainNorth = new THREE.Group();
-  private readonly metroTrainSouth = new THREE.Group();
+  // Two articulated 4-coach one-way DMRC Metro Trains (each coach follows viaduct heading & slope!)
+  private readonly metroCoachesNorth: THREE.Group[] = [];
+  private readonly metroCoachesSouth: THREE.Group[] = [];
   private metroNorthS = 440;
   private metroSouthS = 960;
 
@@ -65,21 +66,14 @@ export class DelhiScenery {
   }
 
   private buildMetroStations(textures: ProceduralTextureBundle): void {
-    const concreteMat = this.m(new THREE.MeshToonMaterial({ color: 0xc8c3b8, gradientMap: textures.toonGradient }));
-    const acpSilverMat = this.m(new THREE.MeshToonMaterial({ color: 0xb7c2c9, gradientMap: textures.toonGradient }));
-    const acpBlueMat = this.m(new THREE.MeshToonMaterial({ color: 0x245687, gradientMap: textures.toonGradient }));
-    const darkTrimMat = this.m(new THREE.MeshToonMaterial({ color: 0x2b3036, gradientMap: textures.toonGradient }));
-    const glassMat = this.m(
-      new THREE.MeshToonMaterial({
-        color: 0x5c97b8,
-        gradientMap: textures.toonGradient,
-        transparent: true,
-        opacity: 0.78,
-      })
-    );
-    const foyerWarmMat = this.m(new THREE.MeshBasicMaterial({ color: 0xf9e5b8 }));
-    const tactileMat = this.m(new THREE.MeshBasicMaterial({ color: 0xf4c430 }));
-    const steelRailMat = this.m(new THREE.MeshToonMaterial({ color: 0xe3e8eb, gradientMap: textures.toonGradient }));
+    const concreteMat = this.m(createMattePbrMat(0xc8c3b8, textures.pbr, 'concrete'));
+    const acpSilverMat = this.m(createMetalMat(0xc0cbd2, textures.pbr, 0.3, 0.65));
+    const acpBlueMat = this.m(createAutoPaintMat(0x245687, textures.pbr, { roughness: 0.34, metalness: 0.32, clearcoat: 0.7 }));
+    const darkTrimMat = this.m(createMetalMat(0x2b3036, textures.pbr, 0.42, 0.6));
+    const glassMat = this.m(createGlassMat(0x6ba7c9, 0.64, 2.2));
+    const foyerWarmMat = this.m(createHdrEmissiveMat(0xffe7b3, 1.9));
+    const tactileMat = this.m(createMattePbrMat(0xf4c430, textures.pbr, 'concrete', { roughness: 0.78 }));
+    const steelRailMat = this.m(createMetalMat(0xe6ebee, textures.pbr, 0.18, 0.92));
 
     const mTex = this.t(
       makeSignTexture(128, 128, (ctx, w, h) => {
@@ -97,7 +91,7 @@ export class DelhiScenery {
         ctx.fillText('M', w / 2, h / 2 + 6);
       })
     );
-    const roundelMat = this.m(new THREE.MeshBasicMaterial({ map: mTex, side: THREE.DoubleSide }));
+    const roundelMat = this.m(new THREE.MeshStandardMaterial({ map: mTex, emissive: new THREE.Color(0xd63031), emissiveMap: mTex, emissiveIntensity: 0.55, roughness: 0.32, side: THREE.DoubleSide }));
 
     const gateSignTex = this.t(
       makeSignTexture(256, 96, (ctx, w, h) => {
@@ -116,7 +110,7 @@ export class DelhiScenery {
         ctx.fillText('LIFT  |  ESCALATOR  |  TOKEN', w / 2, 72);
       })
     );
-    const gateSignMat = this.m(new THREE.MeshBasicMaterial({ map: gateSignTex }));
+    const gateSignMat = this.m(new THREE.MeshStandardMaterial({ map: gateSignTex, emissive: new THREE.Color(0xffffff), emissiveMap: gateSignTex, emissiveIntensity: 0.3, roughness: 0.35 }));
 
     const feederSignTex = this.t(
       makeSignTexture(256, 128, (ctx, w, h) => {
@@ -135,7 +129,7 @@ export class DelhiScenery {
         ctx.fillText('SAWAARI DROP / PICKUP', w / 2, 92);
       })
     );
-    const feederSignMat = this.m(new THREE.MeshBasicMaterial({ map: feederSignTex }));
+    const feederSignMat = this.m(new THREE.MeshStandardMaterial({ map: feederSignTex, roughness: 0.42, metalness: 0.12 }));
 
     for (const stop of DELHI_STOPS) {
       if (!stop.isMetro) continue;
@@ -273,7 +267,7 @@ export class DelhiScenery {
     st.add(upperWindows);
 
     // Line-color DMRC accent band wrapping the upper concourse
-    const lineBandMat = this.m(new THREE.MeshBasicMaterial({ color: stop.lineColor }));
+    const lineBandMat = this.m(createHdrEmissiveMat(stop.lineColor, 0.65));
     const lineBand = new THREE.Mesh(this.g(new THREE.BoxGeometry(16.6, 0.45, 7.82)), lineBandMat);
     lineBand.position.set(0, 5.45, -0.6);
     st.add(lineBand);
@@ -321,7 +315,7 @@ export class DelhiScenery {
     );
     const signBoard = new THREE.Mesh(
       this.g(new THREE.BoxGeometry(14.8, 1.5, 0.3)),
-      this.m(new THREE.MeshBasicMaterial({ map: boardTex }))
+      this.m(new THREE.MeshStandardMaterial({ map: boardTex, emissive: new THREE.Color(0xffffff), emissiveMap: boardTex, emissiveIntensity: 0.35, roughness: 0.36 }))
     );
     signBoard.position.set(0, 5.85, 5.02);
     addInkOutline(signBoard, 0.02);
@@ -351,10 +345,7 @@ export class DelhiScenery {
     for (let i = 0; i < 3; i++) {
       const cGroup = new THREE.Group();
       const sMat = this.m(
-        new THREE.MeshToonMaterial({
-          color: commuterShirts[(i + stop.s) % commuterShirts.length],
-          gradientMap: textures.toonGradient,
-        })
+createMattePbrMat(commuterShirts[(i + stop.s) % commuterShirts.length], textures.pbr, 'fabric')
       );
       const pants = new THREE.Mesh(this.g(new THREE.BoxGeometry(0.36, 0.7, 0.24)), m.darkTrimMat);
       pants.position.y = 0.35;
@@ -362,7 +353,7 @@ export class DelhiScenery {
       body.position.y = 1.0;
       const head = new THREE.Mesh(
         this.g(new THREE.DodecahedronGeometry(0.18, 1)),
-        this.m(new THREE.MeshToonMaterial({ color: 0xa26d49, gradientMap: textures.toonGradient }))
+        this.m(createMattePbrMat(0xa26d49, textures.pbr, 'organic'))
       );
       head.position.y = 1.52;
       cGroup.add(pants, body, head);
@@ -422,43 +413,54 @@ export class DelhiScenery {
   }
 
   private buildOverheadMetroTrain(textures: ProceduralTextureBundle): void {
-    const silverMat = this.m(new THREE.MeshToonMaterial({ color: 0xdce2e6, gradientMap: textures.toonGradient }));
-    const yellowStripeMat = this.m(new THREE.MeshBasicMaterial({ color: 0xf4c430 }));
-    const redStripeMat = this.m(new THREE.MeshBasicMaterial({ color: 0xd63031 }));
-    const windowMat = this.m(new THREE.MeshToonMaterial({ color: 0x1e2830, gradientMap: textures.toonGradient }));
-    const headLightMat = this.m(new THREE.MeshBasicMaterial({ color: 0xfff3c4 }));
+    const silverMat = this.m(createAutoPaintMat(0xdce2e6, textures.pbr, { roughness: 0.22, metalness: 0.78, clearcoat: 0.75 }));
+    const yellowStripeMat = this.m(createAutoPaintMat(0xf4c430, textures.pbr, { roughness: 0.3, metalness: 0.2 }));
+    const redStripeMat = this.m(createAutoPaintMat(0xd63031, textures.pbr, { roughness: 0.3, metalness: 0.2 }));
+    const windowMat = this.m(createGlassMat(0x1b262e, 0.96, 2.2));
+    const headLightMat = this.m(createHdrEmissiveMat(0xfff1ba, 3.6));
 
-    const populateTrain = (target: THREE.Group, accentMat: THREE.Material) => {
-      const coachLen = 11.8;
+    const coachLen = 11.4;
+    const bodyGeo = this.g(new THREE.BoxGeometry(2.62, 2.7, coachLen));
+    const winGeo = this.g(new THREE.BoxGeometry(2.68, 0.88, coachLen - 0.8));
+    const lowGeo = this.g(new THREE.BoxGeometry(2.7, 0.26, coachLen));
+    const topGeo = this.g(new THREE.BoxGeometry(2.7, 0.16, coachLen));
+    const lampGeo = this.g(new THREE.BoxGeometry(1.7, 0.34, 0.14));
+
+    const buildArticulatedSet = (out: THREE.Group[], accentMat: THREE.Material) => {
       for (let c = 0; c < 4; c++) {
-        const zOff = (c - 1.5) * (coachLen + 0.65);
-        const body = new THREE.Mesh(this.g(new THREE.BoxGeometry(2.65, 2.7, coachLen)), silverMat);
-        body.position.set(0, 1.45, zOff);
+        const coach = new THREE.Group();
+        coach.rotation.order = 'YXZ';
+        const body = new THREE.Mesh(bodyGeo, silverMat);
+        body.position.y = 1.45;
         addInkOutline(body, 0.018);
-        const winBand = new THREE.Mesh(this.g(new THREE.BoxGeometry(2.71, 0.88, coachLen - 0.8)), windowMat);
-        winBand.position.set(0, 1.7, zOff);
-        const lowStripe = new THREE.Mesh(this.g(new THREE.BoxGeometry(2.73, 0.26, coachLen)), accentMat);
-        lowStripe.position.set(0, 0.92, zOff);
-        const topStripe = new THREE.Mesh(this.g(new THREE.BoxGeometry(2.73, 0.16, coachLen)), redStripeMat);
-        topStripe.position.set(0, 2.48, zOff);
-        target.add(body, winBand, lowStripe, topStripe);
+        const winBand = new THREE.Mesh(winGeo, windowMat);
+        winBand.position.y = 1.7;
+        const lowStripe = new THREE.Mesh(lowGeo, accentMat);
+        lowStripe.position.y = 0.92;
+        const topStripe = new THREE.Mesh(topGeo, redStripeMat);
+        topStripe.position.y = 2.48;
+        coach.add(body, winBand, lowStripe, topStripe);
+
+        if (c === 0) {
+          const frontLamp = new THREE.Mesh(lampGeo, headLightMat);
+          frontLamp.position.set(0, 0.92, -coachLen * 0.5 - 0.05);
+          coach.add(frontLamp);
+        }
+        this.group.add(coach);
+        out.push(coach);
       }
-      const frontLamp = new THREE.Mesh(this.g(new THREE.BoxGeometry(1.7, 0.34, 0.12)), headLightMat);
-      frontLamp.position.set(0, 0.9, -24.5);
-      target.add(frontLamp);
-      this.group.add(target);
     };
 
-    populateTrain(this.metroTrainNorth, yellowStripeMat);
-    populateTrain(this.metroTrainSouth, redStripeMat);
+    buildArticulatedSet(this.metroCoachesNorth, yellowStripeMat);
+    buildArticulatedSet(this.metroCoachesSouth, redStripeMat);
   }
 
   /** Authentic Green DTC Bus Queue Shelters (BQS) + Painted Asphalt BUS STOP Bays synced with DTC_BUS_STOPS. */
   private buildDtcBusShelters(textures: ProceduralTextureBundle): void {
-    const steelMat = this.m(new THREE.MeshToonMaterial({ color: PALETTE.pwdGreen, gradientMap: textures.toonGradient }));
-    const roofTrimMat = this.m(new THREE.MeshToonMaterial({ color: 0xf4c430, gradientMap: textures.toonGradient }));
-    const benchMat = this.m(new THREE.MeshToonMaterial({ color: 0x8d8a84, gradientMap: textures.toonGradient }));
-    const adPanelMat = this.m(new THREE.MeshToonMaterial({ color: 0xf7f3ea, gradientMap: textures.toonGradient }));
+    const steelMat = this.m(createMetalMat(PALETTE.pwdGreen, textures.pbr, 0.34, 0.65));
+    const roofTrimMat = this.m(createAutoPaintMat(0xf4c430, textures.pbr, { roughness: 0.34, metalness: 0.2 }));
+    const benchMat = this.m(createMetalMat(0x9a9c9e, textures.pbr, 0.35, 0.75));
+    const adPanelMat = this.m(createHdrEmissiveMat(0xf7f0dd, 0.45));
 
     const bayTex = this.t(
       makeSignTexture(256, 512, (ctx, w, h) => {
@@ -554,7 +556,7 @@ export class DelhiScenery {
     );
     const board = new THREE.Mesh(
       this.g(new THREE.BoxGeometry(6.8, 0.88, 0.2)),
-      this.m(new THREE.MeshBasicMaterial({ map: rTex }))
+      this.m(new THREE.MeshStandardMaterial({ map: rTex, roughness: 0.4, metalness: 0.12 }))
     );
     board.position.set(0, 3.24, 1.05);
     addInkOutline(board, 0.03);
@@ -581,9 +583,9 @@ export class DelhiScenery {
       })
     );
 
-    const wallMat = this.m(new THREE.MeshToonMaterial({ color: 0xf4f0e6, gradientMap: textures.toonGradient }));
-    const blueRoofMat = this.m(new THREE.MeshToonMaterial({ color: 0x1f5fa8, gradientMap: textures.toonGradient }));
-    const signMat = this.m(new THREE.MeshBasicMaterial({ map: mdTex }));
+    const wallMat = this.m(createMattePbrMat(0xf4f0e6, textures.pbr, 'plaster'));
+    const blueRoofMat = this.m(createAutoPaintMat(0x1f5fa8, textures.pbr, { roughness: 0.36, metalness: 0.25 }));
+    const signMat = this.m(new THREE.MeshStandardMaterial({ map: mdTex, roughness: 0.4, metalness: 0.1 }));
 
     for (const spec of [
       { s: 64, side: -1 as const },
@@ -608,10 +610,10 @@ export class DelhiScenery {
   }
 
   private buildPaintedTrees(textures: ProceduralTextureBundle): void {
-    const whiteMat = this.m(new THREE.MeshToonMaterial({ color: 0xf4eee0, gradientMap: textures.toonGradient }));
-    const terraMat = this.m(new THREE.MeshToonMaterial({ color: 0xc25438, gradientMap: textures.toonGradient }));
-    const barkMat = this.m(new THREE.MeshToonMaterial({ color: 0x5c412b, gradientMap: textures.toonGradient }));
-    const leafMat = this.m(new THREE.MeshToonMaterial({ color: 0x337a3f, gradientMap: textures.toonGradient }));
+    const whiteMat = this.m(createMattePbrMat(0xf4eee0, textures.pbr, 'plaster'));
+    const terraMat = this.m(createMattePbrMat(0xc25438, textures.pbr, 'plaster'));
+    const barkMat = this.m(createMattePbrMat(0x5c412b, textures.pbr, 'wood'));
+    const leafMat = this.m(createMattePbrMat(0x337a3f, textures.pbr, 'organic', { roughness: 0.8 }));
 
     const baseGeo = this.g(new THREE.CylinderGeometry(0.28, 0.34, 0.6, 7));
     const midGeo = this.g(new THREE.CylinderGeometry(0.26, 0.28, 0.55, 7));
@@ -646,10 +648,10 @@ export class DelhiScenery {
 
   private buildStreetClutter(textures: ProceduralTextureBundle): void {
     const rng = new SeededRng(PHYSICS.TRACK_SEED + 888);
-    const blueBinMat = this.m(new THREE.MeshToonMaterial({ color: 0x1f5fa8, gradientMap: textures.toonGradient }));
-    const greenBinMat = this.m(new THREE.MeshToonMaterial({ color: 0x197a4b, gradientMap: textures.toonGradient }));
-    const policeYellowMat = this.m(new THREE.MeshToonMaterial({ color: 0xf4c430, gradientMap: textures.toonGradient }));
-    const inkMat = this.m(new THREE.MeshBasicMaterial({ color: PALETTE.inkOutline }));
+    const blueBinMat = this.m(createAutoPaintMat(0x1f5fa8, textures.pbr, { roughness: 0.44, metalness: 0.08, clearcoat: 0.35 }));
+    const greenBinMat = this.m(createAutoPaintMat(0x197a4b, textures.pbr, { roughness: 0.44, metalness: 0.08, clearcoat: 0.35 }));
+    const policeYellowMat = this.m(createMetalMat(0xf4c430, textures.pbr, 0.38, 0.55));
+    const inkMat = this.m(createMetalMat(0x302e2b, textures.pbr, 0.42, 0.72));
     const umbrellaColors = [0xd63031, 0x1f5fa8, 0xff8c1a, 0x197a4b];
 
     const policeTex = this.t(
@@ -665,7 +667,7 @@ export class DelhiScenery {
         ctx.fillText('DELHI POLICE', w / 2, h / 2 + 2);
       })
     );
-    const policeFaceMat = this.m(new THREE.MeshBasicMaterial({ map: policeTex }));
+    const policeFaceMat = this.m(new THREE.MeshStandardMaterial({ map: policeTex, roughness: 0.42, metalness: 0.35 }));
 
     const streetSignTex = this.t(
       makeSignTexture(256, 96, (ctx, w, h) => {
@@ -683,7 +685,7 @@ export class DelhiScenery {
         ctx.fillText('NEW DELHI • NDMC', w / 2, 70);
       })
     );
-    const streetSignMat = this.m(new THREE.MeshBasicMaterial({ map: streetSignTex }));
+    const streetSignMat = this.m(new THREE.MeshStandardMaterial({ map: streetSignTex, roughness: 0.35, metalness: 0.25 }));
 
     for (let s = 48; s < 1300; s += 88) {
       if (DELHI_STOPS.some((st) => Math.abs(st.s - s) < 24)) continue;
@@ -723,7 +725,7 @@ export class DelhiScenery {
         cart.rotation.y = -sample.heading;
         const base = new THREE.Mesh(
           this.g(new THREE.BoxGeometry(1.15, 0.85, 1.9)),
-          this.m(new THREE.MeshToonMaterial({ color: 0x7d5836, gradientMap: textures.toonGradient }))
+          this.m(createMattePbrMat(0x7d5836, textures.pbr, 'wood'))
         );
         base.position.y = 0.55;
         addInkOutline(base, 0.05);
@@ -732,7 +734,7 @@ export class DelhiScenery {
         const umbCol = umbrellaColors[Math.floor(rng.next() * umbrellaColors.length)];
         const umbrella = new THREE.Mesh(
           this.g(new THREE.ConeGeometry(1.35, 0.55, 8)),
-          this.m(new THREE.MeshToonMaterial({ color: umbCol, gradientMap: textures.toonGradient }))
+          this.m(createMattePbrMat(umbCol, textures.pbr, 'fabric'))
         );
         umbrella.position.y = 2.85;
         addInkOutline(umbrella, 0.04);
@@ -753,8 +755,8 @@ export class DelhiScenery {
   }
 
   private buildRooftopDetails(textures: ProceduralTextureBundle): void {
-    const tankMat = this.m(new THREE.MeshToonMaterial({ color: 0x222326, gradientMap: textures.toonGradient }));
-    const acMat = this.m(new THREE.MeshToonMaterial({ color: 0xd9d4c7, gradientMap: textures.toonGradient }));
+    const tankMat = this.m(createAutoPaintMat(0x222326, textures.pbr, { roughness: 0.48, metalness: 0.06, clearcoat: 0.35 }));
+    const acMat = this.m(createMetalMat(0xd9d4c7, textures.pbr, 0.42, 0.48));
     const tankGeo = this.g(new THREE.CylinderGeometry(0.68, 0.68, 1.35, 10));
     const acGeo = this.g(new THREE.BoxGeometry(0.92, 0.68, 0.42));
 
@@ -778,29 +780,39 @@ export class DelhiScenery {
     }
   }
 
-  /** Continuous one-way DMRC Metro trains along the complete viaduct (wrap far out in fog — zero bounce!). */
+  /** Articulated one-way DMRC Metro trains hugging every curve & grade cleanly! */
   update(dt: number): void {
-    // Northbound train on right viaduct rail (s: 130 -> 1430)
-    this.metroNorthS += 24.0 * dt;
-    if (this.metroNorthS > 1430) {
-      this.metroNorthS = 130;
-    }
-    const vn = sampleMetroViaduct(this.metroNorthS);
-    const cosN = Math.cos(vn.heading);
-    const sinN = Math.sin(vn.heading);
-    this.metroTrainNorth.position.set(vn.x + cosN * 1.65, vn.deckY + 0.16, vn.z + sinN * 1.65);
-    this.metroTrainNorth.rotation.y = -vn.heading;
+    const spacing = 12.1;
 
-    // Southbound train on left viaduct rail (s: 1430 -> 130)
-    this.metroSouthS -= 22.0 * dt;
-    if (this.metroSouthS < 130) {
-      this.metroSouthS = 1430;
+    // Northbound train on right viaduct rail (s: 160 -> 1450)
+    this.metroNorthS += 24.0 * dt;
+    if (this.metroNorthS > 1450) {
+      this.metroNorthS = 160;
     }
-    const vs = sampleMetroViaduct(this.metroSouthS);
-    const cosS = Math.cos(vs.heading);
-    const sinS = Math.sin(vs.heading);
-    this.metroTrainSouth.position.set(vs.x - cosS * 1.65, vs.deckY + 0.16, vs.z - sinS * 1.65);
-    this.metroTrainSouth.rotation.y = -vs.heading + Math.PI;
+    for (let c = 0; c < this.metroCoachesNorth.length; c++) {
+      const coach = this.metroCoachesNorth[c];
+      const cs = this.metroNorthS - c * spacing;
+      const v = sampleMetroViaduct(cs);
+      const cosH = Math.cos(v.heading);
+      const sinH = Math.sin(v.heading);
+      coach.position.set(v.x + cosH * 1.65, v.deckY + 0.14, v.z + sinH * 1.65);
+      coach.rotation.set(v.pitch, -v.heading, 0);
+    }
+
+    // Southbound train on left viaduct rail (s: 1450 -> 160)
+    this.metroSouthS -= 22.0 * dt;
+    if (this.metroSouthS < 160) {
+      this.metroSouthS = 1450;
+    }
+    for (let c = 0; c < this.metroCoachesSouth.length; c++) {
+      const coach = this.metroCoachesSouth[c];
+      const cs = this.metroSouthS + c * spacing;
+      const v = sampleMetroViaduct(cs);
+      const cosH = Math.cos(v.heading);
+      const sinH = Math.sin(v.heading);
+      coach.position.set(v.x - cosH * 1.65, v.deckY + 0.14, v.z - sinH * 1.65);
+      coach.rotation.set(-v.pitch, -v.heading + Math.PI, 0);
+    }
   }
 
   dispose(): void {
