@@ -1,0 +1,31 @@
+{
+  "name": "tirri-rush",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "verify:dist": "node scripts/verify-dist.mjs",
+    "check:prod": "npm run build && npm run verify:dist",
+    "preview": "vite preview --host",
+    "deploy:pages": "npm run check:prod && npx wrangler pages deploy dist --project-name tirri-rush"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/three": "^0.170.0",
+    "@vitejs/plugin-react": "^4.3.3",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.1"
+  }
+}
