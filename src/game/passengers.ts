@@ -236,9 +236,9 @@ export class DelhiPassengerSystem {
       shirtColor: number;
       shirtHex: string;
     }> = [
-      { s: 52, side: 1, name: 'SHARMA UNCLE', shirtColor: 0xe67e22, shirtHex: '#e67e22' },
-      { s: 96, side: -1, name: 'DU STUDENT', shirtColor: 0x2980b9, shirtHex: '#2980b9' },
-      { s: 148, side: 1, name: 'BAZAAR DIDI', shirtColor: 0xd63031, shirtHex: '#d63031' },
+      { s: 68, side: 1, name: 'SHARMA UNCLE', shirtColor: 0xe67e22, shirtHex: '#e67e22' },
+      { s: 148, side: -1, name: 'DU STUDENT', shirtColor: 0x2980b9, shirtHex: '#2980b9' },
+      { s: 214, side: 1, name: 'BAZAAR DIDI', shirtColor: 0xd63031, shirtHex: '#d63031' },
       { s: 250, side: 1, name: 'METRO BABU', shirtColor: 0x27ae60, shirtHex: '#27ae60' },
       { s: 342, side: 1, name: 'COLLEGE BOY', shirtColor: 0x3b6ea5, shirtHex: '#3b6ea5' },
       { s: 470, side: 1, name: 'OFFICE BHAIYA', shirtColor: 0xd99116, shirtHex: '#d99116' },

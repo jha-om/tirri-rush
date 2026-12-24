@@ -50,6 +50,7 @@ export interface RoadActor {
   closeCallAwarded: boolean;
   honkedTimer: number;
   dodgeBeepCooldown: number;
+  hornBehindCooldown: number;
   highBeamMats?: THREE.MeshStandardMaterial[];
   barked?: boolean;
   // DTC Bus Stop Boarding State
@@ -143,10 +144,19 @@ export interface SolidPushResolution {
   axis: 's' | 'lat';
 }
 
+export interface AiHornEvent {
+  hornKind: 'bus' | 'suv' | 'auto';
+  speaker: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface AiStepEvents {
   closeCalls: number;
   dogBarks: number;
   passingBeeps: number;
+  aiHorns: AiHornEvent[];
   collisions: SolidPushResolution[];
 }
 
@@ -249,12 +259,12 @@ export class DelhiTrafficSystem {
       isRacer: boolean;
       initialRiders: number[];
     }> = [
-      // 3 Competitive Racers cleanly spaced in distinct asphalt lanes (never bunching off the start!)
-      { s: 14, lat: -2.0, color: 0xc9382b, tarp: 0xf4c430, speed: 14.2, isRacer: true, initialRiders: [0x2980b9] },
-      { s: 26, lat: 2.3, color: 0x2a7c8a, tarp: 0xf7f3ea, speed: 14.9, isRacer: true, initialRiders: [0xe67e22, 0x27ae60] },
-      { s: 40, lat: 0.2, color: 0x8d5a2b, tarp: 0xf5be2e, speed: 15.6, isRacer: true, initialRiders: [0xd63031] },
-      // 5 Local Delhi Sawaari E-Rickshaws operating across all 4 sectors
-      { s: 145, lat: 2.5, color: 0x1f5fa8, tarp: 0xf4c430, speed: 11.4, isRacer: false, initialRiders: [0xf4c430] },
+      // 3 Competitive Racers spaced generously ahead so launch runway (s=0..45) is wide open!
+      { s: 46, lat: -2.2, color: 0xc9382b, tarp: 0xf4c430, speed: 14.2, isRacer: true, initialRiders: [0x2980b9] },
+      { s: 94, lat: 2.4, color: 0x2a7c8a, tarp: 0xf7f3ea, speed: 14.9, isRacer: true, initialRiders: [0xe67e22, 0x27ae60] },
+      { s: 142, lat: -1.1, color: 0x8d5a2b, tarp: 0xf5be2e, speed: 15.6, isRacer: true, initialRiders: [0xd63031] },
+      // 5 Local Delhi Sawaari E-Rickshaws operating across all 4 sectors (starting past opening stretch)
+      { s: 228, lat: 2.5, color: 0x1f5fa8, tarp: 0xf4c430, speed: 11.4, isRacer: false, initialRiders: [0xf4c430] },
       { s: 345, lat: 3.1, color: 0x197a4b, tarp: 0xf5be2e, speed: 11.8, isRacer: false, initialRiders: [0xd63031, 0x1f5fa8] },
       { s: 565, lat: -2.0, color: 0xd99116, tarp: 0xb82e2e, speed: 11.6, isRacer: false, initialRiders: [0x27ae60] },
       { s: 825, lat: 2.9, color: 0x23648a, tarp: 0xf7f3ea, speed: 12.2, isRacer: false, initialRiders: [0xe67e22, 0x8e44ad] },
@@ -288,7 +298,7 @@ export class DelhiTrafficSystem {
 
     // 2. 4 Well-Spaced DTC Buses (one per sector, each stopping at its left-side DTC Bus Queue Shelter!)
     const busSpawns: Array<{ s: number; lat: number; green?: boolean; speed: number }> = [
-      { s: 82, lat: -3.5, speed: 8.6 },
+      { s: 106, lat: -3.9, speed: 8.6 },
       { s: 320, lat: -3.8, green: true, speed: 8.8 },
       { s: 555, lat: -3.9, speed: 8.5 },
       { s: 1135, lat: -3.7, green: true, speed: 8.7 },
@@ -339,7 +349,7 @@ export class DelhiTrafficSystem {
     }
 
     // 4. Green-Yellow Delhi Autos placed cleanly in right cruising lane (+2.4m, clear of center barricades!)
-    for (let s = 115; s < 1260; s += rng.range(180, 225)) {
+    for (let s = 185; s < 1260; s += rng.range(190, 235)) {
       const sample = sampleTrack(s);
       const laneLat = 2.45;
       this.registerActor({
@@ -356,7 +366,7 @@ export class DelhiTrafficSystem {
     }
 
     // 5. Delivery Scooters in clean inner-left lane (-2.2m)
-    for (let s = 195; s < 1240; s += rng.range(210, 260)) {
+    for (let s = 235; s < 1240; s += rng.range(215, 265)) {
       const sample = sampleTrack(s);
       const laneLat = -2.2;
       this.registerActor({
@@ -374,7 +384,7 @@ export class DelhiTrafficSystem {
 
     // 6. Sacred Cows
     const cowSpawns = [
-      { s: 162, lat: 1.2 },
+      { s: 206, lat: 1.2 },
       { s: 318, lat: 0.5 },
       { s: 525, lat: 1.4 },
       { s: 735, lat: 0.4 },
@@ -451,9 +461,9 @@ export class DelhiTrafficSystem {
   /** Spawns 12 waving roadside commuters specifically for the 8 AI e-rickshaws to stop and pick up! */
   private populateAiTirriCommuters(): void {
     const spots: Array<{ s: number; side: 1 | -1; color: number }> = [
-      { s: 72, side: 1, color: 0xe67e22 },
-      { s: 182, side: 1, color: 0x2980b9 },
-      { s: 274, side: 1, color: 0xd63031 },
+      { s: 196, side: 1, color: 0xe67e22 },
+      { s: 274, side: 1, color: 0x2980b9 },
+      { s: 332, side: 1, color: 0xd63031 },
       { s: 378, side: 1, color: 0x27ae60 },
       { s: 492, side: 1, color: 0xf4c430 },
       { s: 610, side: 1, color: 0x8e44ad },
@@ -580,6 +590,7 @@ export class DelhiTrafficSystem {
       closeCallAwarded: false,
       honkedTimer: 0,
       dodgeBeepCooldown: 0,
+      hornBehindCooldown: 0,
       highBeamMats: cfg.highBeamMats,
       barked: false,
       busStopPhase: cfg.kind === 'dtc_bus' ? 'cruising' : undefined,
@@ -1502,7 +1513,7 @@ export class DelhiTrafficSystem {
     hazards: readonly TrackHazard[],
     isRacing: boolean
   ): AiStepEvents {
-    const ev: AiStepEvents = { closeCalls: 0, dogBarks: 0, passingBeeps: 0, collisions: [] };
+    const ev: AiStepEvents = { closeCalls: 0, dogBarks: 0, passingBeeps: 0, aiHorns: [], collisions: [] };
 
     let curS = playerS;
     let curLat = playerLat;
@@ -1548,6 +1559,7 @@ export class DelhiTrafficSystem {
       if (a.hitCooldown > 0) a.hitCooldown = Math.max(0, a.hitCooldown - dt);
       if (a.honkedTimer > 0) a.honkedTimer = Math.max(0, a.honkedTimer - dt);
       if (a.dodgeBeepCooldown > 0) a.dodgeBeepCooldown = Math.max(0, a.dodgeBeepCooldown - dt);
+      if (a.hornBehindCooldown > 0) a.hornBehindCooldown = Math.max(0, a.hornBehindCooldown - dt);
 
       if (a.blasted) {
         a.blastVy -= 22 * dt;
@@ -1602,6 +1614,37 @@ export class DelhiTrafficSystem {
         if (dodgingPlayer && Math.abs(playerSpeed) < 2.5 && a.dodgeBeepCooldown <= 0) {
           a.dodgeBeepCooldown = 3.5;
           ev.passingBeeps += 1;
+        }
+
+        // Other vehicles blow their own horn whenever the player is driving/stopped in front of them!
+        if (a.hornBehindCooldown <= 0) {
+          const lateralAligned = Math.abs(a.lat - curLat) < a.visualHalfWidth + PLAYER_HALF_W + 1.45;
+          const behindPlayer = a.baseSpeed > 0 && curS - a.s > 3.2 && curS - a.s < 25.0 && a.speed > playerSpeed - 0.8;
+          const oncomingPlayer = a.kind === 'wrong_suv' && a.s - curS > 7.0 && a.s - curS < 36.0;
+
+          if (lateralAligned && (behindPlayer || oncomingPlayer)) {
+            a.hornBehindCooldown = 2.6 + (a.id % 3) * 0.6;
+            const hPos = trackToWorld(a.s, a.lat);
+            const hornKind: 'bus' | 'suv' | 'auto' =
+              a.kind === 'dtc_bus' ? 'bus' : a.kind === 'wrong_suv' ? 'suv' : 'auto';
+            const speaker =
+              a.kind === 'dtc_bus'
+                ? 'DTC BUS'
+                : a.kind === 'wrong_suv'
+                  ? 'WHITE SUV'
+                  : a.kind === 'rival_tirri'
+                    ? 'RIVAL TIRRI'
+                    : a.kind === 'delivery_scooter'
+                      ? 'DELIVERY RIDER'
+                      : 'AUTO WALA';
+            ev.aiHorns.push({
+              hornKind,
+              speaker,
+              x: hPos.x,
+              y: hPos.y + (a.kind === 'dtc_bus' ? 3.1 : 2.1),
+              z: hPos.z,
+            });
+          }
         }
 
         if (a.kind === 'rival_tirri') {

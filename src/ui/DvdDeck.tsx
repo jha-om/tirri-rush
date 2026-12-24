@@ -1,8 +1,9 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import type { DvdHudState } from '../game/types';
 
 interface DvdDeckProps {
   dvd: DvdHudState;
+  isTouchDevice: boolean;
   onPrev: () => void;
   onTogglePlay: () => void;
   onNext: () => void;
@@ -12,6 +13,7 @@ interface DvdDeckProps {
 
 export function DvdDeck({
   dvd,
+  isTouchDevice,
   onPrev,
   onTogglePlay,
   onNext,
@@ -19,6 +21,7 @@ export function DvdDeck({
   onAddLocalFiles,
 }: DvdDeckProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [collapsed, setCollapsed] = useState<boolean>(isTouchDevice);
 
   if (!dvd.attached) return null;
 
@@ -26,13 +29,52 @@ export function DvdDeck({
   const eqHeight = (mult: number) =>
     dvd.playing ? `${Math.round(28 + dvd.beatPulse * 72 * mult)}%` : '18%';
 
+  if (collapsed) {
+    return (
+      <div className="dvd-mini-pill" aria-label="Mini DVD Controls">
+        <button type="button" className="dvd-mini-btn" onClick={onPrev} title="Previous Song">
+          ⏮
+        </button>
+        <button
+          type="button"
+          className={`dvd-mini-btn ${dvd.playing ? 'is-playing' : ''}`}
+          onClick={onTogglePlay}
+          title="Play / Pause"
+        >
+          {dvd.playing ? '⏸' : '▶'}
+        </button>
+        <button type="button" className="dvd-mini-btn" onClick={onNext} title="Next Song">
+          ⏭
+        </button>
+        <button
+          type="button"
+          className="dvd-mini-btn dvd-expand-btn"
+          onClick={() => setCollapsed(false)}
+          title="Expand DVD Deck"
+        >
+          DVD {dvd.trackIndex + 1}/{dvd.trackCount} ▴
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="dvd-deck" aria-label="Tirri 6283-IC DVD Player">
       <div className="dvd-top-bar">
         <span className="dvd-brand">6283-IC DVD/USB</span>
-        <span className="dvd-slot-badge">
-          {dvd.sourceKind === 'custom-file' ? 'MP3' : 'DEMO'} {dvd.trackIndex + 1}/{dvd.trackCount}
-        </span>
+        <div className="dvd-top-right">
+          <span className="dvd-slot-badge">
+            {dvd.sourceKind === 'custom-file' ? 'MP3' : 'DEMO'} {dvd.trackIndex + 1}/{dvd.trackCount}
+          </span>
+          <button
+            type="button"
+            className="dvd-min-toggle"
+            onClick={() => setCollapsed(true)}
+            title="Minimize DVD Deck"
+          >
+            ▾
+          </button>
+        </div>
       </div>
 
       <div className="dvd-lcd">
@@ -49,12 +91,7 @@ export function DvdDeck({
       </div>
 
       <div className="dvd-controls-row">
-        <button
-          type="button"
-          className="dvd-btn"
-          onClick={onPrev}
-          title="Previous Track ([ or Q)"
-        >
+        <button type="button" className="dvd-btn" onClick={onPrev} title="Previous Track ([ or Q)">
           ⏮
         </button>
         <button
@@ -65,20 +102,10 @@ export function DvdDeck({
         >
           {dvd.playing ? '⏸' : '▶'}
         </button>
-        <button
-          type="button"
-          className="dvd-btn"
-          onClick={onNext}
-          title="Next Track (] or N)"
-        >
+        <button type="button" className="dvd-btn" onClick={onNext} title="Next Track (] or N)">
           ⏭
         </button>
-        <button
-          type="button"
-          className="dvd-btn dvd-vol"
-          onClick={onCycleVolume}
-          title="DVD Volume"
-        >
+        <button type="button" className="dvd-btn dvd-vol" onClick={onCycleVolume} title="DVD Volume">
           {volLabel}
         </button>
         <button

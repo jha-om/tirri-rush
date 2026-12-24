@@ -65,6 +65,48 @@ export function resetShoutSequence(): void {
   shoutCounter = 0;
 }
 
+
+let speechUnlocked = false;
+let cachedVoices: SpeechSynthesisVoice[] = [];
+
+function refreshVoices(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    cachedVoices = window.speechSynthesis.getVoices();
+  } catch {
+    cachedVoices = [];
+  }
+}
+
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  refreshVoices();
+  try {
+    window.speechSynthesis.addEventListener?.('voiceschanged', refreshVoices);
+  } catch {
+    // Safari legacy fallback
+  }
+}
+
+/**
+ * Unlocks iPhone Safari speechSynthesis synchronously inside a user tap/click gesture.
+ * Without this silent prime utterance, iOS ignores all later speechSynthesis.speak() calls!
+ */
+export function unlockSpeechSynthesis(): void {
+  if (speechUnlocked || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    const synth = window.speechSynthesis;
+    refreshVoices();
+    const prime = new SpeechSynthesisUtterance(' ');
+    prime.volume = 0;
+    prime.rate = 10;
+    prime.lang = 'hi-IN';
+    synth.speak(prime);
+    speechUnlocked = true;
+  } catch {
+    // Ignore restricted environments
+  }
+}
+
 export function speakDelhiHindi(text: string, muted: boolean): boolean {
   if (muted || typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return false;
@@ -79,7 +121,7 @@ export function speakDelhiHindi(text: string, muted: boolean): boolean {
     utter.pitch = 1.04;
     utter.volume = 0.95;
 
-    const voices = synth.getVoices();
+    const voices = cachedVoices.length > 0 ? cachedVoices : synth.getVoices();
     const hindiVoice =
       voices.find((v) => v.lang.toLowerCase().startsWith('hi')) ??
       voices.find((v) => v.lang.toLowerCase().includes('in'));

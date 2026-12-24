@@ -24,6 +24,10 @@ export class TirriRig {
   private readonly accentMat: THREE.MeshPhysicalMaterial;
   private readonly rearFlapMat: THREE.MeshStandardMaterial;
   private readonly overdriveLedMat: THREE.MeshStandardMaterial;
+  private readonly brakeLightMat: THREE.MeshStandardMaterial;
+  private readonly reverseLightMat: THREE.MeshStandardMaterial;
+  private readonly rearGlowLight: THREE.PointLight | null;
+  private readonly juttiPivot = new THREE.Group();
   private readonly textures: ProceduralTextureBundle;
 
   private readonly contactShadow: THREE.Mesh;
@@ -48,13 +52,15 @@ export class TirriRig {
     this.tarpMat = createMattePbrMat(tarpCol, pbr, 'fabric', { roughness: 0.86 });
     this.frameMat = createMetalMat(skin.frame, pbr, 0.24, 0.82);
     this.accentMat = createAutoPaintMat(skin.accent, pbr, { roughness: 0.3, metalness: 0.18, clearcoat: 0.85 });
+    const initialFlapTex = textures.rearFlaps.get(skin.id) ?? null;
     this.rearFlapMat = new THREE.MeshStandardMaterial({
-      map: textures.rearFlaps.get(skin.id) ?? null,
-      normalMap: pbr.fabricNormal,
-      normalScale: new THREE.Vector2(0.3, 0.3),
-      roughness: 0.72,
-      metalness: 0.08,
-      envMapIntensity: 0.9,
+      map: initialFlapTex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: initialFlapTex,
+      emissiveIntensity: 0.24,
+      roughness: 0.62,
+      metalness: 0.04,
+      envMapIntensity: 0.55,
     });
     this.overdriveLedMat = createHdrEmissiveMat(0x52311e, 0.15);
 
@@ -63,7 +69,8 @@ export class TirriRig {
     const seatMat = createMattePbrMat(0x4b2f24, pbr, 'fabric', { roughness: 0.72 });
     const glassMat = createGlassMat(0xcde4ee, 0.56, 2.3);
     const lampMat = createHdrEmissiveMat(0xffe9a8, 3.2);
-    const tailMat = createHdrEmissiveMat(PALETTE.challanRed, 2.6);
+    this.brakeLightMat = createHdrEmissiveMat(PALETTE.challanRed, 0.45);
+    this.reverseLightMat = createHdrEmissiveMat(0x5a6066, 0.05);
 
     // Grounded soft contact shadow under tirri chassis (reacts dynamically to jump airtime & 2-wheel lean!)
     this.contactShadow = createContactShadowMesh(pbr.contactShadow, 2.05, 3.25, 0.82);
@@ -156,19 +163,58 @@ export class TirriRig {
     addInkOutline(rearBumper, 0.08);
     this.chassis.add(rearBumper);
 
+    const housingMat = createMetalMat(0x23211f, pbr, 0.35, 0.75);
     for (const side of [-1, 1] as const) {
-      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.08), tailMat);
-      tail.position.set(side * 0.48, 0.56, 1.27);
-      this.chassis.add(tail);
+      // Dark bezel housing wrapping both red brake & white reverse lamps
+      const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.15, 0.07), housingMat);
+      bezel.position.set(side * 0.40, 0.56, 1.25);
+      this.chassis.add(bezel);
+
+      // Outer Red Brake / Tail Lamp (blazes crimson HDR red while braking!)
+      const brakeLamp = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.11, 0.08), this.brakeLightMat);
+      brakeLamp.position.set(side * 0.48, 0.56, 1.28);
+      this.chassis.add(brakeLamp);
+
+      // Inner White Reverse Lamp (blazes bright white while reversing!)
+      const revLamp = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.11, 0.08), this.reverseLightMat);
+      revLamp.position.set(side * 0.31, 0.56, 1.28);
+      this.chassis.add(revLamp);
     }
+
+    // Dynamic rear brake/reverse PointLight on player tirri so asphalt & bumper actually glow red/white!
+    if (!options?.isRival) {
+      this.rearGlowLight = new THREE.PointLight(0xff1e1e, 0, 7.5, 2.0);
+      this.rearGlowLight.position.set(0, 0.55, 1.65);
+      this.chassis.add(this.rearGlowLight);
+    } else {
+      this.rearGlowLight = null;
+    }
+
+    // Classic hilarious Delhi nazar-battu black mini-jutti (shoe) dangling from rear bumper!
+    this.juttiPivot.position.set(-0.32, 0.30, 1.35);
+    const stringMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.01, 0.01, 0.16, 4),
+      createMattePbrMat(0x181614, pbr, 'rubber')
+    );
+    stringMesh.position.y = -0.08;
+    const juttiMat = createMattePbrMat(0x161515, pbr, 'rubber', { roughness: 0.55 });
+    const soleMat = createMattePbrMat(0xeee8dc, pbr, 'rubber', { roughness: 0.78 });
+    const shoeBody = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 0.17), juttiMat);
+    shoeBody.position.set(0, -0.18, 0.02);
+    const shoeSole = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.025, 0.18), soleMat);
+    shoeSole.position.set(0, -0.22, 0.02);
+    const shoeToe = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.05, 0.06), juttiMat);
+    shoeToe.position.set(0, -0.17, 0.11);
+    this.juttiPivot.add(stringMesh, shoeBody, shoeSole, shoeToe);
+    this.chassis.add(this.juttiPivot);
 
     // Rear Copper-Wire Overdrive LED strip
     const ledStrip = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.08, 0.07), this.overdriveLedMat);
     ledStrip.position.set(0, 1.92, 1.36);
     this.chassis.add(ledStrip);
 
-    const rearFlap = new THREE.Mesh(new THREE.PlaneGeometry(1.06, 0.54), this.rearFlapMat);
-    rearFlap.position.set(0, 0.86, 1.26);
+    const rearFlap = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.64), this.rearFlapMat);
+    rearFlap.position.set(0, 0.96, 1.27);
     this.chassis.add(rearFlap);
 
     // Racing Rival custom roof spoiler
@@ -352,7 +398,9 @@ export class TirriRig {
     this.tarpMat.color.setHex(skin.tarp);
     this.frameMat.color.setHex(skin.frame);
     this.accentMat.color.setHex(skin.accent);
-    this.rearFlapMat.map = this.textures.rearFlaps.get(skin.id) ?? null;
+    const nextFlapTex = this.textures.rearFlaps.get(skin.id) ?? null;
+    this.rearFlapMat.map = nextFlapTex;
+    this.rearFlapMat.emissiveMap = nextFlapTex;
     this.rearFlapMat.needsUpdate = true;
     if (triggerHop) this.skinHopTimer = 0.32;
   }
@@ -379,6 +427,8 @@ export class TirriRig {
     overdriveActive: boolean;
     beatPulse: number;
     yOffset?: number;
+    isBraking?: boolean;
+    isReversing?: boolean;
   }): void {
     const {
       dt,
@@ -392,6 +442,8 @@ export class TirriRig {
       overdriveActive,
       beatPulse,
       yOffset = 0,
+      isBraking = false,
+      isReversing = false,
     } = params;
 
     const wheelDelta = (speed / 0.32) * dt;
@@ -427,6 +479,44 @@ export class TirriRig {
     const shScale = 1 + yOffset * 0.22;
     this.contactShadow.scale.set(shScale, 1, shScale);
     (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.82 * airFactor;
+
+    // Dynamic Red Brake Lights & White Reverse Lights (with real-time HDR emissive bloom + asphalt glow!)
+    if (isBraking) {
+      this.brakeLightMat.color.setHex(0xff2424);
+      this.brakeLightMat.emissive.setHex(0xff1414);
+      this.brakeLightMat.emissiveIntensity = 5.4;
+    } else {
+      this.brakeLightMat.color.setHex(0x8e1e1e);
+      this.brakeLightMat.emissive.setHex(PALETTE.challanRed);
+      this.brakeLightMat.emissiveIntensity = 0.42;
+    }
+
+    if (isReversing) {
+      this.reverseLightMat.color.setHex(0xffffff);
+      this.reverseLightMat.emissive.setHex(0xf4f9ff);
+      this.reverseLightMat.emissiveIntensity = 5.6;
+    } else {
+      this.reverseLightMat.color.setHex(0x4f555c);
+      this.reverseLightMat.emissive.setHex(0x1d2024);
+      this.reverseLightMat.emissiveIntensity = 0.05;
+    }
+
+    if (this.rearGlowLight) {
+      if (isReversing) {
+        this.rearGlowLight.color.setHex(0xf0f6ff);
+        this.rearGlowLight.intensity = 4.4;
+      } else if (isBraking) {
+        this.rearGlowLight.color.setHex(0xff1c1c);
+        this.rearGlowLight.intensity = 4.6;
+      } else {
+        this.rearGlowLight.intensity = 0;
+      }
+    }
+
+    // Swing the dangling rear nazar-battu mini-jutti playfully with steering & speed
+    const juttiSwing = -steerVisual * 0.45 + Math.sin(performance.now() * 0.008) * (0.08 + Math.min(0.2, Math.abs(speed) * 0.012));
+    this.juttiPivot.rotation.z = juttiSwing;
+    this.juttiPivot.rotation.x = Math.min(0.45, Math.abs(speed) * 0.024);
 
     // Copper Wire Overdrive blazing HDR rear LED strip (blooms cleanly!)
     if (overdriveActive) {

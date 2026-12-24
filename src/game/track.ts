@@ -597,7 +597,7 @@ export class DelhiTrack {
     const puddleGeo = this.trackGeo(new THREE.PlaneGeometry(4.4, 4.4));
     puddleGeo.rotateX(-Math.PI / 2);
 
-    for (let s = 48; s < PHYSICS.TRACK_LENGTH - 32; s += rng.range(24, 38)) {
+    for (let s = 118; s < PHYSICS.TRACK_LENGTH - 32; s += rng.range(26, 40)) {
       if (this.hazards.some((h) => Math.abs(h.s - s) < 13)) continue;
       if ([165, 235, 305, 455, 540, 695, 790, 980, 1055, 1155, 1230, 132, 365, 599, 1185].some((ms) => Math.abs(ms - s) < 15)) continue;
 

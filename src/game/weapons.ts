@@ -73,7 +73,7 @@ export class DelhiWeaponSystem {
   private populatePickups(): void {
     const specs: Array<{ kind: PickupKind; s: number; lat: number }> = [
       // Sector 1 — Chandni Chowk (including reward Kulhad Chai inside the Gali Shortcut!)
-      { kind: 'scooter', s: 75, lat: -2.8 },
+      { kind: 'scooter', s: 96, lat: -2.6 },
       { kind: 'chai', s: 140, lat: 2.9 },
       { kind: 'chai', s: (GALI_SHORTCUT.startS + GALI_SHORTCUT.endS) * 0.5, lat: GALI_SHORTCUT.latCenter },
       { kind: 'bullbar', s: 285, lat: -2.5 },

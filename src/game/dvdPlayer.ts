@@ -2,14 +2,16 @@ import type { TirriAudioEngine } from './audio';
 import { DEFAULT_DVD_PLAYLIST, type DvdTrackEntry } from './dvdPlaylist';
 import type { DvdHudState } from './types';
 
+/** Tiny valid 44-byte silent WAV data URI used solely to unlock the persistent HTMLAudioElement on iOS Safari. */
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
 /**
- * Bulletproof Delhi Tirri 6283-IC DVD / USB Music Deck:
- *  - Pre-probes all 10 `public/songs/track1..10.mp3` slots once at boot so rapid Q / N
- *    switching is instant (0ms) and NEVER drops into fallback beats when real songs exist.
- *  - Detaches audio event handlers BEFORE clearing `src` so stopping a track never triggers
- *    spurious `onerror` cache poisoning.
- *  - Automatically skips empty placeholder slots whenever 1+ real songs are available.
- *  - Auto-advances to the next song when the current track finishes (`el.loop = false`).
+ * Bulletproof Delhi Tirri 6283-IC DVD / USB Music Deck (Desktop + Android + iPhone Safari!):
+ *  - Reuses ONE persistent `HTMLAudioElement` (`playsInline`) unlocked synchronously inside the
+ *    very first user tap so iPhone Safari never throws `NotAllowedError` after track switches or `onended`.
+ *  - Calls `.play()` synchronously inside button/key handlers (no `await` breaking iOS user activation).
+ *  - Pre-probes all 10 `public/songs/track1..10.mp3` slots at boot, skips empty slots, and auto-advances.
  */
 export class TirriDvdPlayer {
   private readonly audioEngine: TirriAudioEngine;
@@ -18,7 +20,8 @@ export class TirriDvdPlayer {
   private readonly urlAvailability = new Map<string, boolean>();
   private readonly createdObjectUrls: string[] = [];
 
-  private probePromise: Promise<void> | null = null;
+  private readonly audioEl: HTMLAudioElement;
+  private iosElementUnlocked = false;
   private probeDone = false;
   private playGen = 0;
 
@@ -27,7 +30,6 @@ export class TirriDvdPlayer {
   private trackIndex = 0;
   private volume = 0.85;
   private sourceKind: 'custom-file' | 'placeholder-beat' = 'placeholder-beat';
-  private htmlAudio: HTMLAudioElement | null = null;
 
   private beatTimer = 0;
   private beatStep = 0;
@@ -36,7 +38,43 @@ export class TirriDvdPlayer {
   constructor(audioEngine: TirriAudioEngine, onStateChange?: () => void) {
     this.audioEngine = audioEngine;
     this.onStateChange = onStateChange;
-    this.probePromise = this.probeAllSlots();
+
+    const el = new Audio();
+    el.preload = 'auto';
+    el.loop = false;
+    el.setAttribute('playsinline', 'true');
+    el.setAttribute('webkit-playsinline', 'true');
+    this.audioEl = el;
+
+    void this.probeAllSlots();
+  }
+
+  /**
+   * Call synchronously inside any tap/click handler so iPhone Safari grants persistent
+   * playback permission to `this.audioEl` before racing or switching tracks.
+   */
+  unlockFromGesture(): void {
+    this.audioEngine.unlock();
+    if (this.iosElementUnlocked) return;
+    this.iosElementUnlocked = true;
+    try {
+      if (!this.playing) {
+        this.audioEl.src = SILENT_WAV_DATA_URI;
+        this.audioEl.volume = 0;
+        const p = this.audioEl.play();
+        if (p) {
+          p.then(() => {
+            if (!this.playing) {
+              this.audioEl.pause();
+            }
+          }).catch(() => {
+            this.iosElementUnlocked = false;
+          });
+        }
+      }
+    } catch {
+      this.iosElementUnlocked = false;
+    }
   }
 
   private async probeSingleUrl(url: string): Promise<boolean> {
@@ -46,7 +84,6 @@ export class TirriDvdPlayer {
     try {
       const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
       const ct = (res.headers.get('content-type') || '').toLowerCase();
-      // Vite dev server returns 200 text/html for missing files in public/
       const ok = res.ok && !ct.includes('text/html');
       this.urlAvailability.set(url, ok);
       return ok;
@@ -68,10 +105,12 @@ export class TirriDvdPlayer {
     );
     this.probeDone = true;
 
-    // If real tracks exist and current trackIndex points to an empty slot, snap to first real song!
     const realIndices = this.getRealTrackIndices();
     if (realIndices.length > 0 && !realIndices.includes(this.trackIndex)) {
       this.trackIndex = realIndices[0];
+      if (this.playing && this.attached && this.sourceKind === 'placeholder-beat') {
+        this.startCurrentTrackSync();
+      }
     }
     this.onStateChange?.();
   }
@@ -142,16 +181,24 @@ export class TirriDvdPlayer {
       this.beatPulse = 0;
     } else {
       this.playing = true;
-      void this.startCurrentTrack();
+      this.startCurrentTrackSync();
     }
     this.onStateChange?.();
   }
 
   ensurePlayingIfAttached(): void {
-    if (!this.attached || this.playing) return;
+    if (!this.attached) return;
     this.audioEngine.unlock();
+    if (this.playing) {
+      // On iOS, if audio paused due to lock screen or autoplay block, resume cleanly inside gesture
+      if (this.sourceKind === 'custom-file' && this.audioEl.paused) {
+        this.audioEl.volume = this.audioEngine.isMuted() ? 0 : this.volume;
+        this.audioEl.play().catch(() => {});
+      }
+      return;
+    }
     this.playing = true;
-    void this.startCurrentTrack();
+    this.startCurrentTrackSync();
   }
 
   private stepTrack(delta: 1 | -1): void {
@@ -174,7 +221,7 @@ export class TirriDvdPlayer {
     this.playing = true;
     this.beatStep = 0;
     this.beatTimer = 0;
-    void this.startCurrentTrack();
+    this.startCurrentTrackSync();
     this.onStateChange?.();
   }
 
@@ -190,16 +237,12 @@ export class TirriDvdPlayer {
     const levels = [0.5, 0.85, 1.0];
     const next = levels.find((l) => l > this.volume + 0.05) ?? levels[0];
     this.volume = next;
-    if (this.htmlAudio) {
-      this.htmlAudio.volume = this.audioEngine.isMuted() ? 0 : this.volume;
-    }
+    this.audioEl.volume = this.audioEngine.isMuted() ? 0 : this.volume;
     this.onStateChange?.();
   }
 
   syncMute(): void {
-    if (this.htmlAudio) {
-      this.htmlAudio.volume = this.audioEngine.isMuted() ? 0 : this.volume;
-    }
+    this.audioEl.volume = this.audioEngine.isMuted() ? 0 : this.volume;
   }
 
   addLocalFiles(files: FileList): void {
@@ -228,24 +271,21 @@ export class TirriDvdPlayer {
       this.attached = true;
       this.trackIndex = firstAddedIdx;
       this.playing = true;
-      void this.startCurrentTrack();
+      this.startCurrentTrackSync();
       this.onStateChange?.();
     }
   }
 
-  private async startCurrentTrack(): Promise<void> {
+  /**
+   * Synchronous track start (ZERO `await` before `.play()`) so iPhone Safari
+   * executes audio playback directly within the user gesture stack!
+   */
+  private startCurrentTrackSync(): void {
     const myGen = ++this.playGen;
     this.stopHtmlAudio();
 
     if (!this.attached || !this.playing) return;
 
-    // Wait for initial boot probe if still in flight (~5-15ms on localhost)
-    if (!this.probeDone && this.probePromise) {
-      await this.probePromise;
-      if (myGen !== this.playGen || !this.attached || !this.playing) return;
-    }
-
-    // If real tracks exist and current trackIndex is an empty slot, snap to nearest valid real track
     const realIndices = this.getRealTrackIndices();
     if (realIndices.length > 0 && !realIndices.includes(this.trackIndex)) {
       this.trackIndex = realIndices[0];
@@ -254,64 +294,61 @@ export class TirriDvdPlayer {
     const track = this.playlist[this.trackIndex];
     if (!track) return;
 
-    let hasRealAudio = track.isUserUploaded || this.urlAvailability.get(track.url) === true;
-    if (!hasRealAudio && this.urlAvailability.get(track.url) === undefined) {
-      hasRealAudio = await this.probeSingleUrl(track.url);
-      if (myGen !== this.playGen || !this.attached || !this.playing) return;
+    const knownStatus = track.isUserUploaded ? true : this.urlAvailability.get(track.url);
+
+    // If explicitly known missing after boot probe, fall back cleanly to procedural street groove
+    if (knownStatus === false) {
+      this.sourceKind = 'placeholder-beat';
+      this.onStateChange?.();
+      return;
     }
 
-    if (hasRealAudio) {
-      this.sourceKind = 'custom-file';
-      const el = new Audio();
-      el.preload = 'auto';
-      el.loop = false; // Auto-advance to the NEXT song when this track ends!
-      el.volume = this.audioEngine.isMuted() ? 0 : this.volume;
+    // Attempt synchronous HTMLAudio playback (works immediately when knownStatus === true OR while probe is finishing)
+    this.sourceKind = 'custom-file';
+    const el = this.audioEl;
+    el.loop = false;
+    el.volume = this.audioEngine.isMuted() ? 0 : this.volume;
 
-      el.onended = () => {
-        if (myGen !== this.playGen || this.htmlAudio !== el || !this.playing || !this.attached) return;
+    el.onended = () => {
+      if (myGen !== this.playGen || !this.playing || !this.attached) return;
+      this.nextTrack();
+    };
+
+    el.onerror = () => {
+      if (myGen !== this.playGen) return;
+      this.urlAvailability.set(track.url, false);
+      this.stopHtmlAudio();
+      if (this.hasAnyRealTrack()) {
         this.nextTrack();
-      };
+      } else {
+        this.sourceKind = 'placeholder-beat';
+        this.onStateChange?.();
+      }
+    };
 
-      el.onerror = () => {
-        // Ignore stale errors from old stopped elements!
-        if (myGen !== this.playGen || this.htmlAudio !== el) return;
-        this.urlAvailability.set(track.url, false);
-        this.stopHtmlAudio();
-        if (this.hasAnyRealTrack()) {
-          // Jump cleanly to next working real song instead of falling back to synth beat
-          this.nextTrack();
-        } else {
+    el.src = track.url;
+    this.iosElementUnlocked = true;
+
+    const playPromise = el.play();
+    if (playPromise) {
+      playPromise.catch(() => {
+        if (myGen !== this.playGen) return;
+        // If probe confirmed missing file, fall back to built-in beat cleanly
+        if (this.probeDone && this.urlAvailability.get(track.url) === false && !this.hasAnyRealTrack()) {
           this.sourceKind = 'placeholder-beat';
           this.onStateChange?.();
         }
-      };
-
-      el.src = track.url;
-      this.htmlAudio = el;
-
-      el.play().catch(() => {
-        // AbortError occurs harmlessly during rapid Q/N track skipping — NEVER switch to fallback!
-        if (myGen !== this.playGen || this.htmlAudio !== el) return;
       });
-      this.onStateChange?.();
-    } else {
-      this.sourceKind = 'placeholder-beat';
-      this.onStateChange?.();
     }
+    this.onStateChange?.();
   }
 
-  /** Cleanly detaches all listeners BEFORE clearing src so rapid Q/N switching NEVER fires spurious errors. */
   private stopHtmlAudio(): void {
-    const el = this.htmlAudio;
-    this.htmlAudio = null;
-    if (!el) return;
+    const el = this.audioEl;
     el.onended = null;
     el.onerror = null;
-    el.oncanplay = null;
     try {
       el.pause();
-      el.removeAttribute('src');
-      el.load();
     } catch {
       // Ignore abort cleanup exceptions
     }
@@ -339,7 +376,6 @@ export class TirriDvdPlayer {
         this.beatPulse = 1.0;
       }
 
-      // NEVER play fallback synth beats if real songs exist in the playlist!
       if (
         this.sourceKind === 'placeholder-beat' &&
         !this.hasAnyRealTrack() &&
@@ -423,6 +459,7 @@ export class TirriDvdPlayer {
   dispose(): void {
     this.playGen += 1;
     this.stopHtmlAudio();
+    this.audioEl.removeAttribute('src');
     for (const url of this.createdObjectUrls) {
       URL.revokeObjectURL(url);
     }

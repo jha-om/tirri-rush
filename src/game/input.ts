@@ -27,12 +27,12 @@ export class InputController {
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
+    document.addEventListener('visibilitychange', this.handleVisibility);
     canvasEl.addEventListener('pointerdown', this.handleCanvasPointerDown);
   }
 
   private handleCanvasPointerDown = (e: PointerEvent): void => {
     this.callbacks.onFirstGesture();
-    // Left click directly on the 3D canvas launches an Exploding Scooter while racing
     if (e.button === 0 && e.pointerType === 'mouse') {
       this.callbacks.onFireScooter();
     }
@@ -69,7 +69,6 @@ export class InputController {
       if (code === 'KeyM') {
         this.callbacks.onToggleMute();
       }
-      // Delhi Tirri DVD Deck keyboard shortcuts: [ / Q (Prev), ] / N (Next), P (Play/Pause)
       if (code === 'BracketLeft' || code === 'KeyQ') {
         this.callbacks.onDvdPrev();
       }
@@ -90,7 +89,24 @@ export class InputController {
 
   private handleBlur = (): void => {
     this.keys.clear();
+    this.clearTouch();
   };
+
+  private handleVisibility = (): void => {
+    if (document.hidden) {
+      this.keys.clear();
+      this.clearTouch();
+    }
+  };
+
+  clearTouch(): void {
+    this.touch.throttle = false;
+    this.touch.brake = false;
+    this.touch.steerLeft = false;
+    this.touch.steerRight = false;
+    this.touch.drift = false;
+    this.touch.boost = false;
+  }
 
   setTouchControl(control: keyof InputState, pressed: boolean): void {
     this.callbacks.onFirstGesture();
@@ -108,9 +124,11 @@ export class InputController {
   read(): InputState {
     const throttleKey = this.keys.has('KeyW') || this.keys.has('ArrowUp');
     const brakeKey = this.keys.has('KeyS') || this.keys.has('ArrowDown');
+    const anyBrake = brakeKey || Boolean(this.touch.brake);
     return {
-      throttle: throttleKey || Boolean(this.touch.throttle) || (this.autoThrottle && !brakeKey),
-      brake: brakeKey || Boolean(this.touch.brake),
+      // CRITICAL FIX: touch STOP/REV button overrides autoThrottle cleanly!
+      throttle: (throttleKey || Boolean(this.touch.throttle) || this.autoThrottle) && !anyBrake,
+      brake: anyBrake,
       steerLeft: this.keys.has('KeyA') || this.keys.has('ArrowLeft') || Boolean(this.touch.steerLeft),
       steerRight: this.keys.has('KeyD') || this.keys.has('ArrowRight') || Boolean(this.touch.steerRight),
       drift: this.keys.has('Space') || Boolean(this.touch.drift),
@@ -123,6 +141,7 @@ export class InputController {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibility);
     this.canvasEl.removeEventListener('pointerdown', this.handleCanvasPointerDown);
   }
 }

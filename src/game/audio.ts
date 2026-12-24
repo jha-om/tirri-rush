@@ -20,16 +20,26 @@ export class TirriAudioEngine {
 
   private muted = false;
   private initialized = false;
+  private iosPrimed = false;
   private lastRevBeepTime = 0;
+  private hornClickCount = 0;
 
   constructor() {
     if (typeof window !== 'undefined') {
       window.addEventListener('pointerdown', this.handleGestureUnlock, true);
       window.addEventListener('keydown', this.handleGestureUnlock, true);
       window.addEventListener('touchstart', this.handleGestureUnlock, true);
+      window.addEventListener('touchend', this.handleGestureUnlock, true);
       window.addEventListener('click', this.handleGestureUnlock, true);
+      document.addEventListener('visibilitychange', this.handleVisibilityResume);
     }
   }
+
+  private handleVisibilityResume = (): void => {
+    if (!document.hidden && this.ctx && this.ctx.state !== 'running') {
+      this.ctx.resume().catch(() => {});
+    }
+  };
 
   private handleGestureUnlock = (): void => {
     this.unlock();
@@ -37,6 +47,16 @@ export class TirriAudioEngine {
 
   unlock(): void {
     try {
+      // iOS 17+ Safari AudioSession API: enables game audio even when iPhone hardware Silent switch is ON!
+      const navAny = navigator as unknown as { audioSession?: { type: string } };
+      if (navAny.audioSession && navAny.audioSession.type !== 'playback') {
+        try {
+          navAny.audioSession.type = 'playback';
+        } catch {
+          // Ignore unsupported browser
+        }
+      }
+
       if (!this.initialized) {
         const AudioCtx =
           window.AudioContext ||
@@ -64,8 +84,21 @@ export class TirriAudioEngine {
         this.initialized = true;
       }
 
-      if (this.ctx && this.ctx.state !== 'running') {
-        this.ctx.resume().catch(() => {});
+      if (this.ctx) {
+        // iOS Safari can pause AudioContext in 'suspended' OR 'interrupted' state
+        const stateStr = String(this.ctx.state);
+        if (stateStr !== 'running') {
+          this.ctx.resume().catch(() => {});
+        }
+        // Synchronously fire a 1-sample silent buffer inside user gesture (required by iOS WebKit!)
+        if (!this.iosPrimed) {
+          const silent = this.ctx.createBuffer(1, 1, 22050);
+          const src = this.ctx.createBufferSource();
+          src.buffer = silent;
+          src.connect(this.ctx.destination);
+          src.start(0);
+          this.iosPrimed = true;
+        }
       }
     } catch {
       // Ignore in restricted environments
@@ -270,24 +303,41 @@ export class TirriAudioEngine {
     }
   }
 
-  /** Catchy loud brassy multi-note polyphonic Delhi street musical horn ("PEEP-PAAP-PEEP-PEEP!"). */
+  /**
+   * Instant repeatable Delhi street horn (ZERO cooldown — spam H / HORN freely!).
+   * Alternates between a crisp punchy street double-honk and the classic Delhi musical riff.
+   */
   playMusicalHorn(): void {
     const ctx = this.ensureReady();
     if (!ctx || !this.masterGain) return;
     if (this.playCustomSample('horn', 0.95)) return;
 
     const now = ctx.currentTime;
-    const notes: Array<{ t: number; dur: number; f1: number; f2: number }> = [
-      { t: 0.0, dur: 0.11, f1: 523.25, f2: 659.25 },
-      { t: 0.13, dur: 0.1, f1: 587.33, f2: 739.99 },
-      { t: 0.25, dur: 0.11, f1: 659.25, f2: 783.99 },
-      { t: 0.39, dur: 0.24, f1: 783.99, f2: 987.77 },
-    ];
+    const patternIdx = this.hornClickCount % 3;
+    this.hornClickCount += 1;
+
+    const notes: Array<{ t: number; dur: number; f1: number; f2: number }> =
+      patternIdx === 0
+        ? [
+            { t: 0.0, dur: 0.09, f1: 523.25, f2: 659.25 },
+            { t: 0.11, dur: 0.09, f1: 659.25, f2: 783.99 },
+            { t: 0.22, dur: 0.16, f1: 783.99, f2: 987.77 },
+          ]
+        : patternIdx === 1
+          ? [
+              { t: 0.0, dur: 0.09, f1: 587.33, f2: 739.99 },
+              { t: 0.11, dur: 0.15, f1: 587.33, f2: 739.99 },
+            ]
+          : [
+              { t: 0.0, dur: 0.08, f1: 659.25, f2: 830.61 },
+              { t: 0.09, dur: 0.08, f1: 587.33, f2: 739.99 },
+              { t: 0.19, dur: 0.15, f1: 783.99, f2: 987.77 },
+            ];
 
     const bandpass = ctx.createBiquadFilter();
     bandpass.type = 'bandpass';
-    bandpass.frequency.value = 1550;
-    bandpass.Q.value = 0.85;
+    bandpass.frequency.value = 1520;
+    bandpass.Q.value = 0.9;
     bandpass.connect(this.masterGain);
 
     for (const n of notes) {
@@ -297,12 +347,48 @@ export class TirriAudioEngine {
         osc.frequency.setValueAtTime(freq, now + n.t);
         const g = ctx.createGain();
         g.gain.setValueAtTime(0.001, now + n.t);
-        g.gain.linearRampToValueAtTime(0.32, now + n.t + 0.015);
+        g.gain.linearRampToValueAtTime(0.28, now + n.t + 0.012);
         g.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.dur);
         osc.connect(g);
         g.connect(bandpass);
         osc.start(now + n.t);
-        osc.stop(now + n.t + n.dur + 0.03);
+        osc.stop(now + n.t + n.dur + 0.025);
+      }
+    }
+  }
+
+  /** Distinct horns blown by AI vehicles stuck behind the player (DTC Bus air-horn, SUV horn, Auto peep!). */
+  playAiVehicleHorn(kind: 'bus' | 'suv' | 'auto'): void {
+    const ctx = this.ensureReady();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+
+    const cfg =
+      kind === 'bus'
+        ? { freqs: [164.8, 207.65], bpHz: 520, bursts: [[0, 0.34]], gain: 0.34 }
+        : kind === 'suv'
+          ? { freqs: [415.3, 523.25], bpHz: 1180, bursts: [[0, 0.13], [0.16, 0.16]], gain: 0.28 }
+          : { freqs: [560, 705], bpHz: 1480, bursts: [[0, 0.09], [0.12, 0.09]], gain: 0.24 };
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = cfg.bpHz;
+    bp.Q.value = 1.05;
+    bp.connect(this.masterGain);
+
+    for (const [startOff, dur] of cfg.bursts) {
+      for (const freq of cfg.freqs) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, now + startOff);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, now + startOff);
+        g.gain.linearRampToValueAtTime(cfg.gain, now + startOff + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, now + startOff + dur);
+        osc.connect(g);
+        g.connect(bp);
+        osc.start(now + startOff);
+        osc.stop(now + startOff + dur + 0.03);
       }
     }
   }
@@ -781,7 +867,9 @@ export class TirriAudioEngine {
       window.removeEventListener('pointerdown', this.handleGestureUnlock, true);
       window.removeEventListener('keydown', this.handleGestureUnlock, true);
       window.removeEventListener('touchstart', this.handleGestureUnlock, true);
+      window.removeEventListener('touchend', this.handleGestureUnlock, true);
       window.removeEventListener('click', this.handleGestureUnlock, true);
+      document.removeEventListener('visibilitychange', this.handleVisibilityResume);
     }
     if (this.compressor) {
       this.compressor.disconnect();

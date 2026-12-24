@@ -238,44 +238,77 @@ function createFinishBannerTexture(): THREE.CanvasTexture {
   return finalizeTex(canvas, false, 4);
 }
 
-function createRearFlapTexture(skin: TirriSkin): THREE.CanvasTexture {
-  const [canvas, ctx] = makeCanvas(512, 256);
-  ctx.fillStyle = '#1d1916';
-  ctx.fillRect(0, 0, 512, 256);
+function paintRearFlapCanvas(ctx: CanvasRenderingContext2D, skin: TirriSkin): void {
+  const W = 1024;
+  const H = 512;
 
+  // Heavy outer charcoal frame
+  ctx.fillStyle = '#181512';
+  ctx.fillRect(0, 0, W, H);
+
+  // Rich skin-colored border rim
   ctx.fillStyle = skin.bodyHex;
-  ctx.fillRect(14, 14, 484, 228);
+  ctx.fillRect(18, 18, W - 36, H - 36);
 
+  // Bright Delhi truck-art yellow inner border
   ctx.strokeStyle = skin.tarpHex;
-  ctx.lineWidth = 10;
-  ctx.strokeRect(24, 24, 464, 208);
+  ctx.lineWidth = 14;
+  ctx.strokeRect(34, 34, W - 68, H - 68);
 
+  // High-contrast dark backdrop behind the lettering so it reads razor-sharp from 10m away!
+  ctx.fillStyle = 'rgba(20, 17, 14, 0.72)';
+  ctx.fillRect(48, 48, W - 96, H - 96);
+
+  // Decorative marigold corner dots
   ctx.fillStyle = '#ff8c1a';
   for (const [cx, cy] of [
-    [48, 48],
-    [464, 48],
-    [48, 208],
-    [464, 208],
+    [76, 76],
+    [W - 76, 76],
+    [76, H - 76],
+    [W - 76, H - 76],
   ]) {
     ctx.beginPath();
-    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 16, 0, Math.PI * 2);
     ctx.fill();
   }
 
+  // Huge bold 2-line phrase ONLY — auto-fitted to 880px max width so zero clipping or squishing!
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '700 66px Teko, sans-serif';
-  ctx.lineWidth = 8;
-  ctx.strokeStyle = '#1d1916';
-  ctx.strokeText(skin.rearSlogan, 256, 118);
-  ctx.fillStyle = '#f7f3ea';
-  ctx.fillText(skin.rearSlogan, 256, 118);
+  ctx.lineJoin = 'round';
+  const maxTextW = W - 140;
 
-  ctx.font = '700 32px JetBrains Mono, monospace';
-  ctx.fillStyle = skin.tarpHex;
-  ctx.fillText('DL 1ER 4209', 256, 186);
+  // Line 1 (bright warm cream)
+  ctx.font = '700 132px Teko, Impact, "Arial Black", sans-serif';
+  ctx.lineWidth = 18;
+  ctx.strokeStyle = '#120f0d';
+  ctx.strokeText(skin.rearLine1, W / 2, 182, maxTextW);
+  ctx.fillStyle = '#fff9e6';
+  ctx.fillText(skin.rearLine1, W / 2, 182, maxTextW);
 
-  return finalizeTex(canvas, false, 4);
+  // Line 2 (bold high-visibility Delhi yellow)
+  ctx.font = '700 132px Teko, Impact, "Arial Black", sans-serif';
+  ctx.lineWidth = 18;
+  ctx.strokeStyle = '#120f0d';
+  ctx.strokeText(skin.rearLine2, W / 2, 344, maxTextW);
+  ctx.fillStyle = '#f4c430';
+  ctx.fillText(skin.rearLine2, W / 2, 344, maxTextW);
+}
+
+function createRearFlapTexture(skin: TirriSkin): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(1024, 512);
+  paintRearFlapCanvas(ctx, skin);
+  const tex = finalizeTex(canvas, false, 8);
+
+  // Re-paint cleanly once Google Fonts (Teko) finishes loading so it never stays on fallback font
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    document.fonts.ready.then(() => {
+      paintRearFlapCanvas(ctx, skin);
+      tex.needsUpdate = true;
+    }).catch(() => {});
+  }
+
+  return tex;
 }
 
 /** 512x512 Delhi corrugated rolling iron shutters with hand-painted shop signage. */

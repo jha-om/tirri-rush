@@ -1,9 +1,10 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { PHYSICS, TIRRI_SKINS, type SkinId } from '../game/constants';
 import type { HudSnapshot, InputState } from '../game/types';
 import { DvdDeck } from './DvdDeck';
 import { EChallanModal } from './EChallanModal';
 import { ShoutBubble } from './ShoutBubble';
+import { TutorialModal } from './TutorialModal';
 
 interface HudProps {
   snapshot: HudSnapshot;
@@ -76,7 +77,13 @@ export function Hud({
   onTouchControl,
 }: HudProps) {
   const [mudVisible, setMudVisible] = useState(false);
-  const [openPanel, setOpenPanel] = useState<'none' | 'leaderboard' | 'controls'>('none');
+  // Always open the How-To-Play tutorial at the start of every fresh page load (closes automatically when racing!)
+  const [openPanel, setOpenPanel] = useState<'none' | 'leaderboard' | 'tutorial'>('tutorial');
+  const [showLiveCoach, setShowLiveCoach] = useState<boolean>(true);
+
+  const dismissTutorial = () => {
+    setOpenPanel('none');
+  };
 
   useEffect(() => {
     if (snapshot.mudStampId === 0) return;
@@ -86,16 +93,56 @@ export function Hud({
   }, [snapshot.mudStampId]);
 
   useEffect(() => {
-    if (snapshot.phase !== 'title') setOpenPanel('none');
+    if (snapshot.phase !== 'title') {
+      setOpenPanel('none');
+    }
   }, [snapshot.phase]);
+
+  // Progressive non-blocking first-run live coach hint along the open starting runway (s = 0..220m)
+  const liveCoachText = (() => {
+    if (!showLiveCoach || snapshot.phase !== 'racing') return null;
+    const approxS = snapshot.progress * PHYSICS.TRACK_LENGTH;
+    if (approxS < 62) {
+      return isTouchDevice
+        ? 'TIP 1/3: Steer with ◀ ▶ toward the green-ring waving passenger ahead!'
+        : 'TIP 1/3: Drive with WASD / Arrows — pick up the green-ring passenger ahead!';
+    }
+    if (approxS < 132) {
+      return isTouchDevice
+        ? 'TIP 2/3: Hold 2-WHL while turning to lean & charge Boost, then tap BOOST!'
+        : 'TIP 2/3: Hold SPACE + A/D to lean onto 2 wheels & charge Boost (SHIFT)!';
+    }
+    if (approxS < 215) {
+      return isTouchDevice
+        ? 'TIP 3/3: Watch tickets top-left — hold STOP / REV to come to a FULL STOP at their stop!'
+        : 'TIP 3/3: Check tickets top-left — hold S to come to a FULL STOP at their stop bay!';
+    }
+    return null;
+  })();
 
   const boostPct = Math.round(snapshot.boostCharge * 100);
   const balancePct = Math.round(snapshot.balanceRisk * 100);
   const arcCircumference = 2 * Math.PI * 44;
   const arcOffset = arcCircumference * (1 - snapshot.boostCharge * 0.72);
   const hornReady = snapshot.hornCooldownRatio <= 0.01;
-  const hornCirc = 2 * Math.PI * 16;
-  const hornDash = hornCirc * snapshot.hornCooldownRatio;
+
+  const bindHoldPad = (control: keyof InputState) => ({
+    onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if unsupported
+      }
+      onTouchControl(control, true);
+    },
+    onPointerUp: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      onTouchControl(control, false);
+    },
+    onPointerCancel: () => onTouchControl(control, false),
+    onLostPointerCapture: () => onTouchControl(control, false),
+  });
 
   return (
     <div className="hud-root">
@@ -124,10 +171,10 @@ export function Hud({
             </button>
             <button
               type="button"
-              className={`icon-stamp ${openPanel === 'controls' ? 'restart-stamp' : ''}`}
-              onClick={() => setOpenPanel(openPanel === 'controls' ? 'none' : 'controls')}
+              className={`icon-stamp ${openPanel === 'tutorial' ? 'restart-stamp' : ''}`}
+              onClick={() => setOpenPanel(openPanel === 'tutorial' ? 'none' : 'tutorial')}
             >
-              CONTROLS
+              HOW TO PLAY
             </button>
             <button
               type="button"
@@ -178,25 +225,15 @@ export function Hud({
             </div>
           )}
 
-          {openPanel === 'controls' && (
-            <div className="sheet-drawer">
-              <div className="sheet-header">
-                <span>STREET CONTROLS</span>
-                <button type="button" className="sheet-close" onClick={() => setOpenPanel('none')}>
-                  ✕
-                </button>
-              </div>
-              <div className="controls-list">
-                <div><strong>W / A / S / D</strong> or Arrows — Drive, Brake &amp; Hold <strong>S / ↓</strong> to Reverse for missed sawaari</div>
-                <div><strong>SPACE + STEER</strong> — 2-Wheel Drift Lean (charges Boost)</div>
-                <div><strong>SHIFT</strong> — Jugaad Battery Boost</div>
-                <div><strong>E / F / CLICK</strong> — Launch Collected Scooter Bomb to blast buses/rivals (+25% Boost!)</div>
-                <div><strong>SAWAARI &amp; STOPS</strong> — Pick up waving passengers, listen for <em>"bhaiya rok ke chalna!"</em>, and come to a FULL STOP <strong>[S]</strong> at their Metro or Street stop for ₹ fare &amp; -1.5s bonus!</div>
-                <div><strong>H</strong> — Delhi Musical Horn (scatters cows &amp; autos!)</div>
-                <div><strong>[ / Q  •  ] / N  •  P</strong> — Tirri DVD Prev / Next / Play</div>
-                <div><strong>R</strong> — Instant Restart (&lt;150ms)</div>
-              </div>
-            </div>
+          {openPanel === 'tutorial' && (
+            <TutorialModal
+              isTouchDevice={isTouchDevice}
+              onClose={dismissTutorial}
+              onStartRace={() => {
+                dismissTutorial();
+                onStartRace();
+              }}
+            />
           )}
 
           <div className="title-bottom-dock">
@@ -236,7 +273,7 @@ export function Hud({
             </div>
 
             <button type="button" className="race-btn" onClick={onStartRace}>
-              RACE <span className="key-cap">SPACE</span>
+              {isTouchDevice ? 'TAP TO RACE' : 'RACE'} {!isTouchDevice && <span className="key-cap">SPACE</span>}
             </button>
           </div>
         </div>
@@ -347,6 +384,20 @@ export function Hud({
             </div>
           )}
 
+          {liveCoachText && !(snapshot.twoWheelActive || balancePct > 5) && (
+            <div className="live-coach-pill">
+              <span>{liveCoachText}</span>
+              <button
+                type="button"
+                className="coach-dismiss"
+                onClick={() => setShowLiveCoach(false)}
+                aria-label="Dismiss tip"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
           {(snapshot.twoWheelActive || balancePct > 5) && (
             <div className="balance-meter">
               <span className="balance-label">
@@ -364,6 +415,7 @@ export function Hud({
           <div className="bottom-left-stack">
             <DvdDeck
               dvd={snapshot.dvd}
+              isTouchDevice={isTouchDevice}
               onPrev={onDvdPrev}
               onTogglePlay={onDvdTogglePlay}
               onNext={onDvdNext}
@@ -390,25 +442,14 @@ export function Hud({
 
               <button
                 type="button"
-                className={`horn-slot ${hornReady ? 'ready' : ''}`}
+                className={`horn-slot ready ${!hornReady ? 'is-honking' : ''}`}
                 onClick={onHonk}
-                title="Delhi Musical Horn (H)"
+                title="Delhi Musical Horn (H — tap freely anytime!)"
               >
                 <svg width="38" height="38" viewBox="0 0 38 38">
                   <circle cx="19" cy="19" r="16" fill="#f7f3ea" stroke="#1d1916" strokeWidth="2.5" />
-                  <circle
-                    cx="19"
-                    cy="19"
-                    r="16"
-                    fill="none"
-                    stroke="#d63031"
-                    strokeWidth="4"
-                    strokeDasharray={`${hornCirc}`}
-                    strokeDashoffset={hornCirc - hornDash}
-                    transform="rotate(-90 19 19)"
-                  />
                 </svg>
-                <span className="horn-label">{hornReady ? 'H' : '...'}</span>
+                <span className="horn-label">H</span>
               </button>
             </div>
           </div>
@@ -460,63 +501,48 @@ export function Hud({
 
       {isTouchDevice && snapshot.phase === 'racing' && (
         <div className="touch-controls">
-          <div className="touch-cluster left">
+          <div className="touch-cluster left-col">
             <button
               type="button"
-              className="touch-pad"
-              onPointerDown={() => onTouchControl('steerLeft', true)}
-              onPointerUp={() => onTouchControl('steerLeft', false)}
-              onPointerCancel={() => onTouchControl('steerLeft', false)}
-              onPointerLeave={() => onTouchControl('steerLeft', false)}
+              className="touch-pad action-rev wide-rev"
+              {...bindHoldPad('brake')}
             >
-              ◀
+              STOP / REV
             </button>
-            <button
-              type="button"
-              className="touch-pad"
-              onPointerDown={() => onTouchControl('steerRight', true)}
-              onPointerUp={() => onTouchControl('steerRight', false)}
-              onPointerCancel={() => onTouchControl('steerRight', false)}
-              onPointerLeave={() => onTouchControl('steerRight', false)}
-            >
-              ▶
-            </button>
-            <button
-              type="button"
-              className="touch-pad action-rev"
-              onPointerDown={() => onTouchControl('brake', true)}
-              onPointerUp={() => onTouchControl('brake', false)}
-              onPointerCancel={() => onTouchControl('brake', false)}
-              onPointerLeave={() => onTouchControl('brake', false)}
-            >
-              REV
-            </button>
+            <div className="steer-pair">
+              <button type="button" className="touch-pad steer-pad" {...bindHoldPad('steerLeft')}>
+                ◀
+              </button>
+              <button type="button" className="touch-pad steer-pad" {...bindHoldPad('steerRight')}>
+                ▶
+              </button>
+            </div>
           </div>
           <div className="touch-cluster right-grid">
-            <button type="button" className="touch-pad action-horn" onPointerDown={onHonk}>
+            <button
+              type="button"
+              className="touch-pad action-horn"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                onHonk();
+              }}
+            >
               HORN
             </button>
-            <button type="button" className="touch-pad action-scooter" onPointerDown={onFireScooter}>
-              BOOM
-            </button>
             <button
               type="button"
-              className="touch-pad action-drift"
-              onPointerDown={() => onTouchControl('drift', true)}
-              onPointerUp={() => onTouchControl('drift', false)}
-              onPointerCancel={() => onTouchControl('drift', false)}
-              onPointerLeave={() => onTouchControl('drift', false)}
+              className="touch-pad action-scooter"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                onFireScooter();
+              }}
             >
+              BOOM ({snapshot.scootersAmmo})
+            </button>
+            <button type="button" className="touch-pad action-drift" {...bindHoldPad('drift')}>
               2-WHL
             </button>
-            <button
-              type="button"
-              className="touch-pad action-boost"
-              onPointerDown={() => onTouchControl('boost', true)}
-              onPointerUp={() => onTouchControl('boost', false)}
-              onPointerCancel={() => onTouchControl('boost', false)}
-              onPointerLeave={() => onTouchControl('boost', false)}
-            >
+            <button type="button" className="touch-pad action-boost" {...bindHoldPad('boost')}>
               BOOST
             </button>
           </div>

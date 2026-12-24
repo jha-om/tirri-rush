@@ -9,7 +9,8 @@ export interface TirriSkin {
   tarpHex: string;
   frame: number;
   accent: number;
-  rearSlogan: string;
+  rearLine1: string;
+  rearLine2: string;
 }
 
 export interface TrackSectorDef {
@@ -69,7 +70,8 @@ export const TIRRI_SKINS: readonly TirriSkin[] = [
     tarpHex: '#f4c430',
     frame: 0xf7f3ea,
     accent: 0xd63031,
-    rearSlogan: 'HORN OK PLEASE',
+    rearLine1: 'HAS MAT PAGLI,',
+    rearLine2: 'PYAAR HO JAYEGA',
   },
   {
     id: 'ncr-green',
@@ -80,7 +82,8 @@ export const TIRRI_SKINS: readonly TirriSkin[] = [
     tarpHex: '#f5be2e',
     frame: 0xf7f3ea,
     accent: 0xf7f3ea,
-    rearSlogan: 'SIDE DE BHAI',
+    rearLine1: 'SIDE DE,',
+    rearLine2: 'METRO CHHOOT JAYEGI',
   },
   {
     id: 'shaadi-gold',
@@ -91,7 +94,8 @@ export const TIRRI_SKINS: readonly TirriSkin[] = [
     tarpHex: '#b82e2e',
     frame: 0xf7f3ea,
     accent: 0xff8c1a,
-    rearSlogan: 'BURI NAZAR WALE...',
+    rearLine1: 'CHAI PE CHALTI',
+    rearLine2: 'HAI YEH TIRRI',
   },
 ] as const;
 

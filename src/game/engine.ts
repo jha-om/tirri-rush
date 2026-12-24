@@ -10,7 +10,7 @@ import { InputController } from './input';
 import { loadLocalRuns, saveLocalRun } from './localRuns';
 import { DelhiPassengerSystem } from './passengers';
 import { TirriPhysics } from './physics';
-import { pickDelhiShout, resetShoutSequence, speakDelhiHindi } from './shouts';
+import { pickDelhiShout, resetShoutSequence, speakDelhiHindi, unlockSpeechSynthesis } from './shouts';
 import { createProceduralTextures, type ProceduralTextureBundle } from './textures';
 import { TirriRig } from './tirriMesh';
 import { DelhiTrack } from './track';
@@ -71,7 +71,8 @@ export class TirriGameEngine {
 
   private scootersAmmo = 1;
   private scooterKills = 0;
-  private hornCooldown = 0;
+  private hornPulseTimer = 0;
+  private lastInputBrake = false;
 
   private currentSectorSplitsMs: number[] = [];
   private highestSectorCrossed = 0;
@@ -173,7 +174,7 @@ export class TirriGameEngine {
     this.input = new InputController(
       this.renderer.domElement,
       {
-        onFirstGesture: () => this.audio.unlock(),
+        onFirstGesture: () => this.unlockAllAudio(),
         onRestart: () => {
           if (this.phase !== 'title') this.restartRun();
         },
@@ -287,8 +288,14 @@ export class TirriGameEngine {
     return { sun, skyDome };
   }
 
-  startRace(): void {
+  private unlockAllAudio(): void {
     this.audio.unlock();
+    this.dvd.unlockFromGesture();
+    unlockSpeechSynthesis();
+  }
+
+  startRace(): void {
+    this.unlockAllAudio();
     this.phase = 'racing';
     this.resetRunState();
     this.pipeline.resetHistory();
@@ -299,7 +306,7 @@ export class TirriGameEngine {
   }
 
   restartRun(): void {
-    this.audio.unlock();
+    this.unlockAllAudio();
     this.phase = 'racing';
     this.resetRunState();
     this.pipeline.resetHistory();
@@ -316,7 +323,8 @@ export class TirriGameEngine {
     this.accumulator = 0;
     this.scootersAmmo = 1;
     this.scooterKills = 0;
-    this.hornCooldown = 0;
+    this.hornPulseTimer = 0;
+    this.lastInputBrake = false;
     this.currentSectorSplitsMs = [];
     this.highestSectorCrossed = 0;
     this.activeSectorDelta = null;
@@ -335,7 +343,7 @@ export class TirriGameEngine {
   }
 
   selectSkin(skinId: SkinId): void {
-    this.audio.unlock();
+    this.unlockAllAudio();
     this.skinId = skinId;
     this.tirri.applySkin(skinId, true);
     this.audio.playCloseCall();
@@ -348,7 +356,7 @@ export class TirriGameEngine {
   }
 
   toggleMute(): void {
-    this.audio.unlock();
+    this.unlockAllAudio();
     const nextMuted = !this.audio.isMuted();
     this.audio.setMuted(nextMuted);
     this.dvd.syncMute();
@@ -374,7 +382,7 @@ export class TirriGameEngine {
   }
 
   toggleDvdAttached(): void {
-    this.audio.unlock();
+    this.unlockAllAudio();
     const next = !this.dvd.isAttached();
     this.dvd.setAttached(next);
     this.tirri.setDvdAttached(next, true);
@@ -384,12 +392,14 @@ export class TirriGameEngine {
 
   dvdTogglePlay(): void {
     if (!this.dvd.isAttached()) return;
+    this.unlockAllAudio();
     this.dvd.togglePlay();
     this.emitHudSnapshot();
   }
 
   dvdNextTrack(): void {
     if (!this.dvd.isAttached()) return;
+    this.unlockAllAudio();
     this.dvd.nextTrack();
     const st = this.dvd.getState();
     this.pushCallout(`DVD >> TRACK ${st.trackIndex + 1}`, 'gold');
@@ -398,6 +408,7 @@ export class TirriGameEngine {
 
   dvdPrevTrack(): void {
     if (!this.dvd.isAttached()) return;
+    this.unlockAllAudio();
     this.dvd.prevTrack();
     const st = this.dvd.getState();
     this.pushCallout(`DVD << TRACK ${st.trackIndex + 1}`, 'gold');
@@ -419,7 +430,7 @@ export class TirriGameEngine {
 
   fireScooter(): void {
     if (this.phase !== 'racing' || this.scootersAmmo <= 0) return;
-    this.audio.unlock();
+    this.unlockAllAudio();
     this.scootersAmmo -= 1;
     const st = this.physics.state;
     this.weapons.launchExplodingScooter(st.s, st.lat, st.speed);
@@ -429,14 +440,14 @@ export class TirriGameEngine {
   }
 
   honkHorn(): void {
-    if (this.phase !== 'racing' || this.hornCooldown > 0) return;
-    this.audio.unlock();
-    this.hornCooldown = PHYSICS.HORN_COOLDOWN;
+    if (this.phase !== 'racing') return;
+    this.unlockAllAudio();
+    this.hornPulseTimer = 0.22;
     const st = this.physics.state;
     this.audio.playMusicalHorn();
     this.weapons.triggerHornRing(st.worldX, st.worldY, st.worldZ);
     const affected = this.traffic.applyHornScatter(st.s, st.lat);
-    this.pushCallout(affected > 0 ? 'PEEP-PEEP! SIDE DE BHAI!' : 'HORN OK PLEASE!', 'gold');
+    this.pushCallout(affected > 0 ? 'PEEP-PEEP! SIDE DE BHAI!' : 'HORN OK PLEASE!', 'gold', 2.4);
     this.emitHudSnapshot();
   }
 
@@ -464,7 +475,7 @@ export class TirriGameEngine {
       worldX,
       worldY,
       worldZ,
-      ttl: 1.95,
+      ttl: 3.8,
     };
 
     speakDelhiHindi(line.hindi, this.audio.isMuted());
@@ -491,7 +502,7 @@ export class TirriGameEngine {
       worldX,
       worldY,
       worldZ,
-      ttl: 1.85,
+      ttl: 3.8,
     };
   }
 
@@ -551,10 +562,10 @@ export class TirriGameEngine {
     this.shakeTimer = this.shakeDuration;
   }
 
-  private pushCallout(text: string, tone: CalloutEvent['tone']): void {
+  private pushCallout(text: string, tone: CalloutEvent['tone'], durationSec = 3.6): void {
     this.calloutId += 1;
     this.activeCallout = { id: this.calloutId, text, tone };
-    this.calloutTimer = 1.45;
+    this.calloutTimer = durationSec;
   }
 
   private loop = (now: number): void => {
@@ -671,8 +682,8 @@ export class TirriGameEngine {
       this.activeShout.ttl -= dt;
       if (this.activeShout.ttl <= 0) this.activeShout = null;
     }
-    if (this.hornCooldown > 0) {
-      this.hornCooldown = Math.max(0, this.hornCooldown - dt);
+    if (this.hornPulseTimer > 0) {
+      this.hornPulseTimer = Math.max(0, this.hornPulseTimer - dt);
     }
 
     if (this.phase === 'title') {
@@ -684,6 +695,7 @@ export class TirriGameEngine {
     }
 
     const inputState = this.input.read();
+    this.lastInputBrake = inputState.brake;
     this.eventScratch.length = 0;
     this.physics.step(dt, inputState, this.track, this.eventScratch);
 
@@ -708,7 +720,7 @@ export class TirriGameEngine {
           deltaMs: splitMs - refRun.sectorSplitsMs[crossedIdx],
           splitMs,
         };
-        this.sectorDeltaTimer = 2.6;
+        this.sectorDeltaTimer = 4.0;
       }
     }
 
@@ -811,6 +823,15 @@ export class TirriGameEngine {
 
     if (aiEv.passingBeeps > 0) {
       this.audio.playPassingBeep();
+    }
+
+    for (const ah of aiEv.aiHorns) {
+      this.audio.playAiVehicleHorn(ah.hornKind);
+      if (!this.activeShout) {
+        const hindi = ah.hornKind === 'bus' ? 'पॉम्प-पॉम्प! साइड दे भाई!' : 'पीप-पीप! रास्ता दे भाई!';
+        const hinglish = ah.hornKind === 'bus' ? 'PAAAMP! SIDE DE BHAI!' : 'PEEP-PEEP! RAASTA DE!';
+        this.triggerCustomShout(ah.speaker, hindi, hinglish, ah.x, ah.y, ah.z);
+      }
     }
 
     for (const col of aiEv.collisions) {
@@ -1067,6 +1088,8 @@ export class TirriGameEngine {
       overdriveActive: st.overdriveTimer > 0,
       beatPulse: this.dvd.getBeatPulse(),
       yOffset: st.yOffset,
+      isBraking: this.phase === 'racing' && this.lastInputBrake && st.speed >= -0.15,
+      isReversing: this.phase === 'racing' && st.speed < -0.15,
     });
 
     // Texel-snapped sun frustum aligned with HDRI sunDirection -> crisp, shimmer-free shadows all 1350m!
@@ -1084,22 +1107,36 @@ export class TirriGameEngine {
 
   private updateCamera(dt: number): void {
     const st = this.physics.state;
+    // Portrait / narrow mobile zoom-out compensation (0 on desktop landscape -> 1.0 on narrow phones!)
+    const portraitFactor = Math.max(0, Math.min(1, (1.05 - this.camera.aspect) / 0.55));
 
     if (this.phase === 'title') {
-      const orbitAngle = Math.sin(this.idleTime * 0.35) * 0.32 + 0.62;
-      const dist = 5.8;
+      const orbitAngle = Math.sin(this.idleTime * 0.35) * 0.28 + (0.62 - portraitFactor * 0.14);
+      const dist = 5.8 + portraitFactor * 4.5;
       this.camera.position.set(
         st.worldX + Math.sin(orbitAngle) * dist,
-        st.worldY + 2.35,
+        st.worldY + 2.35 + portraitFactor * 0.65,
         st.worldZ + Math.cos(orbitAngle) * dist
       );
-      this.camera.lookAt(st.worldX + 0.6, st.worldY + 1.15, st.worldZ - 0.8);
-      this.camera.fov = 52;
-      this.camera.updateProjectionMatrix();
+      // Center lookAt right on the tirri on narrow mobile so it is 100% framed without clipping!
+      this.camera.lookAt(
+        st.worldX + (1 - portraitFactor) * 0.6,
+        st.worldY + 1.12,
+        st.worldZ - 0.35
+      );
+      const titleFov = 52 + portraitFactor * 14;
+      if (Math.abs(this.camera.fov - titleFov) > 0.1) {
+        this.camera.fov = titleFov;
+        this.camera.updateProjectionMatrix();
+      }
       return;
     }
 
-    const targetFov = st.isBoosting ? 72 : 58 + Math.min(6, (st.speed / PHYSICS.BASE_MAX_SPEED) * 4);
+    const baseFov = 58 + portraitFactor * 14;
+    const boostFov = 72 + portraitFactor * 10;
+    const targetFov = st.isBoosting
+      ? boostFov
+      : baseFov + Math.min(6, (st.speed / PHYSICS.BASE_MAX_SPEED) * 4);
     this.currentFov += (targetFov - this.currentFov) * Math.min(1, 6.5 * dt);
     if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
       this.camera.fov = this.currentFov;
@@ -1108,8 +1145,8 @@ export class TirriGameEngine {
 
     const airPullback = Math.min(2.2, st.yOffset * 0.7);
     const revPullback = st.speed < -0.25 ? 1.5 : 0;
-    const chaseDist = 6.5 + airPullback + revPullback + (st.isBoosting ? 0.55 : 0);
-    const chaseHeight = 3.3 + airPullback * 0.35 + (st.speed < -0.25 ? 0.35 : 0);
+    const chaseDist = 6.5 + portraitFactor * 3.6 + airPullback + revPullback + (st.isBoosting ? 0.55 : 0);
+    const chaseHeight = 3.3 + portraitFactor * 0.95 + airPullback * 0.35 + (st.speed < -0.25 ? 0.35 : 0);
 
     const sinH = Math.sin(st.worldHeading);
     const cosH = Math.cos(st.worldHeading);
@@ -1164,7 +1201,7 @@ export class TirriGameEngine {
       scootersAmmo: this.scootersAmmo,
       scooterKills: this.scooterKills,
       scooterTargetAhead,
-      hornCooldownRatio: Math.max(0, Math.min(1, this.hornCooldown / PHYSICS.HORN_COOLDOWN)),
+      hornCooldownRatio: Math.max(0, Math.min(1, this.hornPulseTimer / 0.22)),
       racePosition: rank.position,
       totalRacers: rank.total,
       passengersOnboard: this.passengers.getOnboardCount(),
