@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SECTORS, type SkinId } from './game/constants';
 import { TirriGameEngine } from './game/engine';
-import type { HudSnapshot, InputState } from './game/types';
+import type { TouchHoldControl } from './game/input';
+import type { HudSnapshot } from './game/types';
 import { formatTimeMs, Hud } from './ui/Hud';
 import { NimbuMirchi } from './ui/NimbuMirchi';
 
@@ -42,6 +43,8 @@ const INITIAL_SNAPSHOT: HudSnapshot = {
   bestTimeMs: null,
   skinId: 'badmash-blue',
   autoThrottle: false,
+  gyroEnabled: false,
+  gyroSupported: false,
   muted: false,
   audioActive: false,
   graphicsQuality: 'high',
@@ -63,6 +66,24 @@ const INITIAL_SNAPSHOT: HudSnapshot = {
   },
 };
 
+function detectDeviceProfile(): { isTouchDevice: boolean; isMobilePhone: boolean } {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return { isTouchDevice: false, isMobilePhone: false };
+  }
+  const ua = navigator.userAgent || '';
+  const isWindows = /Windows/i.test(ua);
+  const isIPad = /Macintosh/i.test(ua) && navigator.maxTouchPoints > 1;
+  const isMobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || isIPad;
+  const coarsePointer =
+    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+
+  // Windows PCs (even touchscreen laptops) strictly stay on desktop 55 km/h profile!
+  const isMobilePhone = !isWindows && (isMobileUa || (hasTouch && coarsePointer));
+  const isTouchDevice = isMobilePhone || (hasTouch && coarsePointer);
+  return { isTouchDevice, isMobilePhone };
+}
+
 export function App() {
   const mountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<TirriGameEngine | null>(null);
@@ -74,10 +95,7 @@ export function App() {
   const [snapshot, setSnapshot] = useState<HudSnapshot>(INITIAL_SNAPSHOT);
   const [webglError, setWebglError] = useState<string | null>(null);
 
-  const isTouchDevice = useMemo(
-    () => typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0),
-    []
-  );
+  const { isTouchDevice, isMobilePhone } = useMemo(() => detectDeviceProfile(), []);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -104,7 +122,8 @@ export function App() {
             }
           },
         },
-        isTouchDevice
+        isTouchDevice,
+        isMobilePhone
       );
       engineRef.current = engine;
       setWebglError(null);
@@ -117,7 +136,7 @@ export function App() {
       engine?.dispose();
       engineRef.current = null;
     };
-  }, [isTouchDevice]);
+  }, [isTouchDevice, isMobilePhone]);
 
   return (
     <main className="viewport-shell">
@@ -146,6 +165,9 @@ export function App() {
         onRestart={() => engineRef.current?.restartRun()}
         onSelectSkin={(id: SkinId) => engineRef.current?.selectSkin(id)}
         onToggleAutoThrottle={() => engineRef.current?.setAutoThrottle(!snapshot.autoThrottle)}
+        onToggleGyro={() => {
+          void engineRef.current?.toggleGyro();
+        }}
         onToggleMute={() => engineRef.current?.toggleMute()}
         onCycleGraphicsQuality={() => engineRef.current?.cycleGraphicsQuality()}
         onFireScooter={() => engineRef.current?.fireScooter()}
@@ -156,8 +178,11 @@ export function App() {
         onDvdNext={() => engineRef.current?.dvdNextTrack()}
         onDvdCycleVolume={() => engineRef.current?.dvdCycleVolume()}
         onDvdAddLocalFiles={(files) => engineRef.current?.dvdAddLocalFiles(files)}
-        onTouchControl={(control: keyof InputState, pressed: boolean) =>
+        onTouchControl={(control: TouchHoldControl, pressed: boolean) =>
           engineRef.current?.setTouchControl(control, pressed)
+        }
+        onMultiTouchState={(next: Record<TouchHoldControl, boolean>) =>
+          engineRef.current?.setMultiTouchState(next)
         }
       />
     </main>

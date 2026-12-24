@@ -11,6 +11,8 @@ export interface InputState {
   drift: boolean;
   boost: boolean;
   autoThrottle: boolean;
+  /** Continuous analog steering in [-1, 1] from phone gyroscope tilt (0 when inactive). */
+  analogSteer: number;
 }
 
 export interface TrackSample {
@@ -183,6 +185,8 @@ export interface HudSnapshot {
   bestTimeMs: number | null;
   skinId: SkinId;
   autoThrottle: boolean;
+  gyroEnabled: boolean;
+  gyroSupported: boolean;
   muted: boolean;
   audioActive: boolean;
   graphicsQuality: GraphicsQuality;

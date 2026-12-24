@@ -27,9 +27,10 @@ export function TutorialModal({ isTouchDevice, onClose, onStartRace }: TutorialM
             <p>
               {isTouchDevice ? (
                 <>
-                  Auto-gas is ON. Steer with <kbd>◀</kbd> <kbd>▶</kbd> (bottom-left). Hold{' '}
-                  <kbd className="k-dark">STOP / REV</kbd> to brake to a <strong>full stop</strong> or keep holding to{' '}
-                  <strong>reverse</strong> for missed passengers.
+                  Auto-gas is ON. Steer with <kbd>◀</kbd> <kbd>▶</kbd> (left thumb) or enable{' '}
+                  <kbd className="k-gold">TILT: ON</kbd> to steer by tilting your phone! Hold{' '}
+                  <kbd className="k-dark">STOP / REV</kbd> (right thumb) + <kbd>◀</kbd> <kbd>▶</kbd> together to{' '}
+                  <strong>stop</strong> or <strong>steer in reverse</strong>.
                 </>
               ) : (
                 <>

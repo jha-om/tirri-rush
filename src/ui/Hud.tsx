@@ -1,6 +1,7 @@
-import { useEffect, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { PHYSICS, TIRRI_SKINS, type SkinId } from '../game/constants';
-import type { HudSnapshot, InputState } from '../game/types';
+import type { TouchHoldControl } from '../game/input';
+import type { HudSnapshot } from '../game/types';
 import { DvdDeck } from './DvdDeck';
 import { EChallanModal } from './EChallanModal';
 import { ShoutBubble } from './ShoutBubble';
@@ -16,6 +17,7 @@ interface HudProps {
   onRestart: () => void;
   onSelectSkin: (skinId: SkinId) => void;
   onToggleAutoThrottle: () => void;
+  onToggleGyro: () => void;
   onToggleMute: () => void;
   onCycleGraphicsQuality: () => void;
   onFireScooter: () => void;
@@ -26,8 +28,17 @@ interface HudProps {
   onDvdNext: () => void;
   onDvdCycleVolume: () => void;
   onDvdAddLocalFiles: (files: FileList) => void;
-  onTouchControl: (control: keyof InputState, pressed: boolean) => void;
+  onTouchControl: (control: TouchHoldControl, pressed: boolean) => void;
+  onMultiTouchState: (next: Record<TouchHoldControl, boolean>) => void;
 }
+
+const EMPTY_TOUCH: Record<TouchHoldControl, boolean> = {
+  steerLeft: false,
+  steerRight: false,
+  brake: false,
+  drift: false,
+  boost: false,
+};
 
 export function formatTimeMs(ms: number): string {
   const clamped = Math.max(0, Math.floor(ms));
@@ -64,6 +75,7 @@ export function Hud({
   onRestart,
   onSelectSkin,
   onToggleAutoThrottle,
+  onToggleGyro,
   onToggleMute,
   onCycleGraphicsQuality,
   onFireScooter,
@@ -75,11 +87,16 @@ export function Hud({
   onDvdCycleVolume,
   onDvdAddLocalFiles,
   onTouchControl,
+  onMultiTouchState,
 }: HudProps) {
   const [mudVisible, setMudVisible] = useState(false);
-  // Always open the How-To-Play tutorial at the start of every fresh page load (closes automatically when racing!)
   const [openPanel, setOpenPanel] = useState<'none' | 'leaderboard' | 'tutorial'>('tutorial');
   const [showLiveCoach, setShowLiveCoach] = useState<boolean>(true);
+  const [pressedPads, setPressedPads] = useState<Record<TouchHoldControl, boolean>>(EMPTY_TOUCH);
+
+  const touchControlsRef = useRef<HTMLDivElement>(null);
+  const latestCallbacks = useRef({ onMultiTouchState, onHonk, onFireScooter });
+  latestCallbacks.current = { onMultiTouchState, onHonk, onFireScooter };
 
   const dismissTutorial = () => {
     setOpenPanel('none');
@@ -96,25 +113,130 @@ export function Hud({
     if (snapshot.phase !== 'title') {
       setOpenPanel('none');
     }
+    if (snapshot.phase !== 'racing') {
+      setPressedPads(EMPTY_TOUCH);
+      latestCallbacks.current.onMultiTouchState(EMPTY_TOUCH);
+    }
   }, [snapshot.phase]);
 
-  // Progressive non-blocking first-run live coach hint along the open starting runway (s = 0..220m)
+  /**
+   * True Multi-Touch Controller (2, 3, or 4 Simultaneous Fingers on iOS Safari & Android Chrome):
+   *  - Evaluates EVERY active finger in `e.touches` against pad bounding rects (+8px forgiving hit zone)
+   *    so holding STOP/REV + ◀/▶ (or 2-WHL + ◀/▶, or BOOST + ◀/▶ + HORN) works flawlessly simultaneously.
+   *  - Blocks iOS pinch-zoom `gesturestart`/`gesturechange` while racing so a 2nd finger NEVER cancels finger #1!
+   */
+  useEffect(() => {
+    if (!isTouchDevice || snapshot.phase !== 'racing') return;
+    const container = touchControlsRef.current;
+    if (!container) return;
+
+    const hitPad = (x: number, y: number): HTMLElement | null => {
+      const pads = container.querySelectorAll<HTMLElement>('[data-touch-hold],[data-touch-tap]');
+      const padMargin = 8;
+      for (let i = 0; i < pads.length; i++) {
+        const el = pads[i];
+        const r = el.getBoundingClientRect();
+        if (
+          x >= r.left - padMargin &&
+          x <= r.right + padMargin &&
+          y >= r.top - padMargin &&
+          y <= r.bottom + padMargin
+        ) {
+          return el;
+        }
+      }
+      return null;
+    };
+
+    const syncActiveTouches = (touches: TouchList) => {
+      const next: Record<TouchHoldControl, boolean> = {
+        steerLeft: false,
+        steerRight: false,
+        brake: false,
+        drift: false,
+        boost: false,
+      };
+      for (let i = 0; i < touches.length; i++) {
+        const t = touches[i];
+        const el = hitPad(t.clientX, t.clientY);
+        const holdKey = el?.dataset.touchHold as TouchHoldControl | undefined;
+        if (holdKey && holdKey in next) {
+          next[holdKey] = true;
+        }
+      }
+      latestCallbacks.current.onMultiTouchState(next);
+      setPressedPads((prev) =>
+        prev.steerLeft === next.steerLeft &&
+        prev.steerRight === next.steerRight &&
+        prev.brake === next.brake &&
+        prev.drift === next.drift &&
+        prev.boost === next.boost
+          ? prev
+          : next
+      );
+    };
+
+    const handleTouchStart = (e: TouchEvent) => {
+      e.preventDefault();
+      // Trigger one-shot tap actions (HORN / BOOM) for each newly placed finger!
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        const el = hitPad(t.clientX, t.clientY);
+        const tapAction = el?.dataset.touchTap;
+        if (tapAction === 'horn') latestCallbacks.current.onHonk();
+        else if (tapAction === 'scooter') latestCallbacks.current.onFireScooter();
+      }
+      syncActiveTouches(e.touches);
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      e.preventDefault();
+      syncActiveTouches(e.touches);
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      e.preventDefault();
+      syncActiveTouches(e.touches);
+    };
+
+    const blockGesture = (e: Event) => {
+      e.preventDefault();
+    };
+
+    container.addEventListener('touchstart', handleTouchStart, { passive: false });
+    container.addEventListener('touchmove', handleTouchMove, { passive: false });
+    container.addEventListener('touchend', handleTouchEnd, { passive: false });
+    container.addEventListener('touchcancel', handleTouchEnd, { passive: false });
+    document.addEventListener('gesturestart', blockGesture, { passive: false });
+    document.addEventListener('gesturechange', blockGesture, { passive: false });
+
+    return () => {
+      container.removeEventListener('touchstart', handleTouchStart);
+      container.removeEventListener('touchmove', handleTouchMove);
+      container.removeEventListener('touchend', handleTouchEnd);
+      container.removeEventListener('touchcancel', handleTouchEnd);
+      document.removeEventListener('gesturestart', blockGesture);
+      document.removeEventListener('gesturechange', blockGesture);
+    };
+  }, [isTouchDevice, snapshot.phase]);
+
+  // Progressive non-blocking first-run live coach hint along the open starting runway (s = 0..215m)
   const liveCoachText = (() => {
     if (!showLiveCoach || snapshot.phase !== 'racing') return null;
     const approxS = snapshot.progress * PHYSICS.TRACK_LENGTH;
     if (approxS < 62) {
       return isTouchDevice
-        ? 'TIP 1/3: Steer with ◀ ▶ toward the green-ring waving passenger ahead!'
+        ? 'TIP 1/3: Steer with ◀ ▶ (or tap TILT top-right for Gyro!) to pick up waving passengers!'
         : 'TIP 1/3: Drive with WASD / Arrows — pick up the green-ring passenger ahead!';
     }
     if (approxS < 132) {
       return isTouchDevice
-        ? 'TIP 2/3: Hold 2-WHL while turning to lean & charge Boost, then tap BOOST!'
+        ? 'TIP 2/3: Hold 2-WHL + steer to lean & charge Boost — 2 fingers work together!'
         : 'TIP 2/3: Hold SPACE + A/D to lean onto 2 wheels & charge Boost (SHIFT)!';
     }
     if (approxS < 215) {
       return isTouchDevice
-        ? 'TIP 3/3: Watch tickets top-left — hold STOP / REV to come to a FULL STOP at their stop!'
+        ? 'TIP 3/3: Hold STOP/REV (right thumb) + ◀ ▶ (left thumb) to brake or steer in reverse!'
         : 'TIP 3/3: Check tickets top-left — hold S to come to a FULL STOP at their stop bay!';
     }
     return null;
@@ -126,22 +248,20 @@ export function Hud({
   const arcOffset = arcCircumference * (1 - snapshot.boostCharge * 0.72);
   const hornReady = snapshot.hornCooldownRatio <= 0.01;
 
-  const bindHoldPad = (control: keyof InputState) => ({
-    onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => {
-      e.preventDefault();
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore if unsupported
-      }
+  // Mouse fallback for DevTools touch-emulator testing on desktop
+  const bindMouseFallback = (control: TouchHoldControl) => ({
+    onMouseDown: () => {
       onTouchControl(control, true);
+      setPressedPads((p) => ({ ...p, [control]: true }));
     },
-    onPointerUp: (e: ReactPointerEvent<HTMLButtonElement>) => {
-      e.preventDefault();
+    onMouseUp: () => {
       onTouchControl(control, false);
+      setPressedPads((p) => ({ ...p, [control]: false }));
     },
-    onPointerCancel: () => onTouchControl(control, false),
-    onLostPointerCapture: () => onTouchControl(control, false),
+    onMouseLeave: () => {
+      onTouchControl(control, false);
+      setPressedPads((p) => ({ ...p, [control]: false }));
+    },
   });
 
   return (
@@ -176,6 +296,16 @@ export function Hud({
             >
               HOW TO PLAY
             </button>
+            {isTouchDevice && snapshot.gyroSupported && (
+              <button
+                type="button"
+                className={`icon-stamp ${snapshot.gyroEnabled ? 'restart-stamp' : ''}`}
+                onClick={onToggleGyro}
+                title="Tilt your phone left/right to steer"
+              >
+                TILT: {snapshot.gyroEnabled ? 'ON' : 'OFF'}
+              </button>
+            )}
             <button
               type="button"
               className="icon-stamp"
@@ -314,7 +444,7 @@ export function Hud({
             <div className="buff-strip">
               <span
                 className="buff-badge sawaari-pill"
-                title="Pick up waving passengers & drop them at their Metro Station stop for ₹ fare and -1.0s bonus!"
+                title="Pick up waving passengers & come to a full stop at their Metro or Street bay!"
               >
                 SAWAARI {snapshot.passengersOnboard}/4 • ₹{snapshot.fareEarnedInr}
               </span>
@@ -329,7 +459,6 @@ export function Hud({
               )}
             </div>
 
-            {/* Live Onboard Passenger Destination Tickets */}
             {snapshot.passengerTickets.length > 0 && (
               <div className="ticket-strip">
                 {snapshot.passengerTickets.map((tk) => (
@@ -356,6 +485,16 @@ export function Hud({
               <span className="pos-big">{snapshot.racePosition}</span>
               <span className="pos-small">/{snapshot.totalRacers}</span>
             </div>
+            {isTouchDevice && snapshot.gyroSupported && (
+              <button
+                type="button"
+                className={`icon-stamp ${snapshot.gyroEnabled ? 'restart-stamp' : ''}`}
+                onClick={onToggleGyro}
+                title="Toggle Gyroscope Tilt Steering"
+              >
+                TILT: {snapshot.gyroEnabled ? 'ON' : 'OFF'}
+              </button>
+            )}
             <button
               type="button"
               className="icon-stamp hide-xs"
@@ -499,52 +638,73 @@ export function Hud({
         <EChallanModal run={snapshot.lastRunSummary} onRestart={onRestart} />
       )}
 
+      {/* ERGONOMIC MULTI-TOUCH THUMB CONTROLS: Left Thumb = ◀ ▶ Steer, Right Thumb = STOP/REV + BOOST + 2-WHL + BOOM + HORN */}
       {isTouchDevice && snapshot.phase === 'racing' && (
-        <div className="touch-controls">
-          <div className="touch-cluster left-col">
+        <div className="touch-controls" ref={touchControlsRef}>
+          <div className="touch-cluster left-steer-row">
             <button
               type="button"
-              className="touch-pad action-rev wide-rev"
-              {...bindHoldPad('brake')}
+              data-touch-hold="steerLeft"
+              className={`touch-pad steer-pad ${pressedPads.steerLeft ? 'is-pressed' : ''}`}
+              {...bindMouseFallback('steerLeft')}
             >
-              STOP / REV
+              ◀
             </button>
-            <div className="steer-pair">
-              <button type="button" className="touch-pad steer-pad" {...bindHoldPad('steerLeft')}>
-                ◀
+            <button
+              type="button"
+              data-touch-hold="steerRight"
+              className={`touch-pad steer-pad ${pressedPads.steerRight ? 'is-pressed' : ''}`}
+              {...bindMouseFallback('steerRight')}
+            >
+              ▶
+            </button>
+          </div>
+
+          <div className="touch-cluster right-stack">
+            <div className="right-top-row">
+              <button
+                type="button"
+                data-touch-tap="horn"
+                className="touch-pad mini-pad action-horn"
+                onMouseDown={onHonk}
+              >
+                HORN
               </button>
-              <button type="button" className="touch-pad steer-pad" {...bindHoldPad('steerRight')}>
-                ▶
+              <button
+                type="button"
+                data-touch-tap="scooter"
+                className="touch-pad mini-pad action-scooter"
+                onMouseDown={onFireScooter}
+              >
+                BOOM {snapshot.scootersAmmo}
+              </button>
+              <button
+                type="button"
+                data-touch-hold="drift"
+                className={`touch-pad mini-pad action-drift ${pressedPads.drift ? 'is-pressed' : ''}`}
+                {...bindMouseFallback('drift')}
+              >
+                2-WHL
               </button>
             </div>
-          </div>
-          <div className="touch-cluster right-grid">
-            <button
-              type="button"
-              className="touch-pad action-horn"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                onHonk();
-              }}
-            >
-              HORN
-            </button>
-            <button
-              type="button"
-              className="touch-pad action-scooter"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                onFireScooter();
-              }}
-            >
-              BOOM ({snapshot.scootersAmmo})
-            </button>
-            <button type="button" className="touch-pad action-drift" {...bindHoldPad('drift')}>
-              2-WHL
-            </button>
-            <button type="button" className="touch-pad action-boost" {...bindHoldPad('boost')}>
-              BOOST
-            </button>
+            <div className="right-bottom-row">
+              <button
+                type="button"
+                data-touch-hold="brake"
+                className={`touch-pad action-rev rev-pad ${pressedPads.brake ? 'is-pressed' : ''}`}
+                {...bindMouseFallback('brake')}
+              >
+                STOP / REV
+              </button>
+              <button
+                type="button"
+                data-touch-hold="boost"
+                className={`touch-pad action-boost boost-pad ${pressedPads.boost ? 'is-pressed' : ''}`}
+                {...bindMouseFallback('boost')}
+              >
+                BOOST
+              </button>
+            </div>
           </div>
         </div>
       )}

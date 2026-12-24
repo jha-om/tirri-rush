@@ -6,7 +6,7 @@ import { TirriAudioEngine } from './audio';
 import { PALETTE, PHYSICS, SECTORS, TIRRI_SKINS, type SkinId } from './constants';
 import { DelhiScenery } from './delhiScenery';
 import { TirriDvdPlayer } from './dvdPlayer';
-import { InputController } from './input';
+import { InputController, type TouchHoldControl } from './input';
 import { loadLocalRuns, saveLocalRun } from './localRuns';
 import { DelhiPassengerSystem } from './passengers';
 import { TirriPhysics } from './physics';
@@ -19,7 +19,6 @@ import type {
   FastFrameTelemetry,
   GamePhase,
   HudSnapshot,
-  InputState,
   PhysicsEvent,
   SavedRunRecord,
   SectorDeltaEvent,
@@ -51,7 +50,7 @@ export class TirriGameEngine {
   private readonly worldArt: DelhiWorldArt;
   private readonly delhiScenery: DelhiScenery;
   private readonly tirri: TirriRig;
-  private readonly physics = new TirriPhysics();
+  private readonly physics: TirriPhysics;
   private readonly traffic: DelhiTrafficSystem;
   private readonly passengers: DelhiPassengerSystem;
   private readonly weapons: DelhiWeaponSystem;
@@ -105,7 +104,13 @@ export class TirriGameEngine {
   private mudStampId = 0;
   private readonly eventScratch: PhysicsEvent[] = [];
 
-  constructor(container: HTMLElement, callbacks: EngineCallbacks, isTouchDevice: boolean) {
+  constructor(
+    container: HTMLElement,
+    callbacks: EngineCallbacks,
+    isTouchDevice: boolean,
+    isMobilePhone = isTouchDevice
+  ) {
+    this.physics = new TirriPhysics(isMobilePhone);
     this.container = container;
     this.callbacks = callbacks;
 
@@ -333,6 +338,8 @@ export class TirriGameEngine {
     resetShoutSequence();
 
     this.physics.reset();
+    this.input.clearTouch();
+    if (this.input.isGyroEnabled()) this.input.recalibrateGyro();
     this.track.resetHazardCooldowns();
     this.traffic.reset();
     this.passengers.reset();
@@ -451,8 +458,27 @@ export class TirriGameEngine {
     this.emitHudSnapshot();
   }
 
-  setTouchControl(control: keyof InputState, pressed: boolean): void {
+  setTouchControl(control: TouchHoldControl, pressed: boolean): void {
     this.input.setTouchControl(control, pressed);
+  }
+
+  setMultiTouchState(next: Record<TouchHoldControl, boolean>): void {
+    this.input.setMultiTouchState(next);
+  }
+
+  async toggleGyro(): Promise<void> {
+    this.unlockAllAudio();
+    const result = await this.input.toggleGyro();
+    if (result === 'enabled') {
+      this.pushCallout('GYRO TILT ON — TILT PHONE TO STEER!', 'green', 3.4);
+    } else if (result === 'disabled') {
+      this.pushCallout('GYRO TILT OFF — BUTTON STEERING', 'gold', 2.6);
+    } else if (result === 'denied') {
+      this.pushCallout('GYRO PERMISSION DENIED IN BROWSER', 'red', 3.4);
+    } else {
+      this.pushCallout('GYRO SENSOR NOT SUPPORTED ON THIS DEVICE', 'red', 3.2);
+    }
+    this.emitHudSnapshot();
   }
 
   private triggerDelhiShout(
@@ -642,7 +668,7 @@ export class TirriGameEngine {
 
   private renderFrame(): void {
     const st = this.physics.state;
-    const speedNorm = Math.abs(st.speed) / PHYSICS.BASE_MAX_SPEED;
+    const speedNorm = Math.abs(st.speed) / this.physics.getBaseMaxSpeed();
     this.pipeline.render(this.scene, this.camera, {
       speedNorm: this.phase === 'racing' ? speedNorm : 0,
       isBoosting: this.phase === 'racing' && (st.isBoosting || st.overdriveTimer > 0),
@@ -654,9 +680,10 @@ export class TirriGameEngine {
 
   private emitFastFrame(): void {
     const st = this.physics.state;
+    const linesStart = this.physics.getBaseMaxSpeed() * 1.12;
     const speedLinesAlpha =
-      this.phase === 'racing' && st.speed > 17.5
-        ? Math.min(1, (st.speed - 17.5) / 8.0)
+      this.phase === 'racing' && st.speed > linesStart
+        ? Math.min(1, (st.speed - linesStart) / 8.0)
         : 0;
     this.callbacks.onFastFrame({
       elapsedMs: this.finalTimeMs ?? Math.max(0, st.elapsedMs + st.penaltyMs),
@@ -1136,7 +1163,7 @@ export class TirriGameEngine {
     const boostFov = 72 + portraitFactor * 10;
     const targetFov = st.isBoosting
       ? boostFov
-      : baseFov + Math.min(6, (st.speed / PHYSICS.BASE_MAX_SPEED) * 4);
+      : baseFov + Math.min(6, (st.speed / this.physics.getBaseMaxSpeed()) * 4);
     this.currentFov += (targetFov - this.currentFov) * Math.min(1, 6.5 * dt);
     if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
       this.camera.fov = this.currentFov;
@@ -1226,6 +1253,8 @@ export class TirriGameEngine {
       bestTimeMs: this.bestTimeMs,
       skinId: this.skinId,
       autoThrottle: this.input.getAutoThrottle(),
+      gyroEnabled: this.input.isGyroEnabled(),
+      gyroSupported: this.input.isGyroSupported(),
       muted: this.audio.isMuted(),
       audioActive: this.audio.isRunning(),
       graphicsQuality: this.pipeline.getQuality(),

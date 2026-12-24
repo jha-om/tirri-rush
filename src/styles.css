@@ -1520,7 +1520,7 @@ body,
   overscroll-behavior: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation;
+  touch-action: none;
 }
 
 .horn-slot.is-honking {
@@ -1790,5 +1790,94 @@ body,
   .balance-meter {
     bottom: calc(env(safe-area-inset-bottom, 0px) + 136px);
     width: 150px;
+  }
+}
+
+
+/* ---- v1.0.7 True Multi-Touch Ergonomics + Scrollable Modals ---- */
+.tutorial-card,
+.sheet-drawer,
+.challan-modal {
+  touch-action: pan-y;
+}
+
+.touch-controls,
+.touch-cluster,
+.right-top-row,
+.right-bottom-row,
+.left-steer-row {
+  touch-action: none;
+}
+
+.touch-cluster.left-steer-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.touch-cluster.right-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.right-top-row {
+  display: flex;
+  gap: 6px;
+}
+
+.right-bottom-row {
+  display: flex;
+  gap: 6px;
+}
+
+.touch-pad.mini-pad {
+  width: 56px;
+  height: 46px;
+  font-size: 0.64rem;
+  padding: 0;
+}
+
+.touch-pad.rev-pad,
+.touch-pad.boost-pad {
+  width: 87px;
+  height: 58px;
+  font-size: 0.72rem;
+  letter-spacing: 0.02em;
+}
+
+.touch-pad.is-pressed {
+  transform: translate(2px, 2px) scale(0.96);
+  box-shadow: 1px 1px 0 var(--ink);
+  filter: brightness(1.12);
+}
+
+@media (max-width: 720px) {
+  .touch-pad.steer-pad {
+    width: 68px;
+    height: 68px;
+    font-size: 1.35rem;
+  }
+
+  .touch-pad.mini-pad {
+    width: 54px;
+    height: 44px;
+    font-size: 0.62rem;
+  }
+
+  .touch-pad.rev-pad,
+  .touch-pad.boost-pad {
+    width: 84px;
+    height: 56px;
+    font-size: 0.68rem;
+  }
+
+  .bottom-left-stack {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+  }
+
+  .speedo-dock {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 126px);
   }
 }

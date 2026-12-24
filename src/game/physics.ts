@@ -1,4 +1,4 @@
-import { GALI_SHORTCUT, PHYSICS } from './constants';
+import { GALI_SHORTCUT, MOBILE_PHYSICS, PHYSICS } from './constants';
 import { isInsideGaliShortcut, sampleTrack, trackToWorld, type DelhiTrack } from './track';
 import type { InputState, PhysicsEvent } from './types';
 
@@ -47,9 +47,18 @@ export interface TirriPhysicsState {
 
 export class TirriPhysics {
   readonly state: TirriPhysicsState = this.createInitialState();
+  private readonly isMobileSpeedProfile: boolean;
   private sparkEmitAccum = 0;
   private dustEmitAccum = 0;
   private stopHoldTimer = 0;
+
+  constructor(isMobilePhone = false) {
+    this.isMobileSpeedProfile = isMobilePhone;
+  }
+
+  getBaseMaxSpeed(): number {
+    return this.isMobileSpeedProfile ? MOBILE_PHYSICS.BASE_MAX_SPEED : PHYSICS.BASE_MAX_SPEED;
+  }
 
   private createInitialState(): TirriPhysicsState {
     const start = trackToWorld(0, 0);
@@ -232,7 +241,8 @@ export class TirriPhysics {
     if (st.wipeoutTimer > 0) st.wipeoutTimer = Math.max(0, st.wipeoutTimer - dt);
 
     const impaired = st.scrapeTimer > 0 || st.wipeoutTimer > 0;
-    const rawSteer = (input.steerRight ? 1 : 0) - (input.steerLeft ? 1 : 0);
+    const digitalSteer = (input.steerRight ? 1 : 0) - (input.steerLeft ? 1 : 0);
+    const rawSteer = digitalSteer !== 0 ? digitalSteer : Math.max(-1, Math.min(1, input.analogSteer));
     const steerResponsiveness = impaired ? 4.0 : 12.2;
     st.steerSmooth += (rawSteer - st.steerSmooth) * Math.min(1, steerResponsiveness * dt);
 
@@ -248,9 +258,11 @@ export class TirriPhysics {
       input.drift && Math.abs(st.steerSmooth) > 0.2 && st.speed > 6.5 && !airborne && !impaired;
     st.twoWheelActive = canTwoWheel;
 
+    const spd = this.isMobileSpeedProfile ? MOBILE_PHYSICS : PHYSICS;
+
     if (canTwoWheel) {
       st.boostCharge = Math.min(1, st.boostCharge + PHYSICS.DRIFT_CHARGE_PER_SEC * dt);
-      const intensity = Math.min(1, Math.abs(st.steerSmooth) * (st.speed / PHYSICS.BASE_MAX_SPEED));
+      const intensity = Math.min(1, Math.abs(st.steerSmooth) * (st.speed / spd.BASE_MAX_SPEED));
       st.balanceRisk = Math.min(1.02, st.balanceRisk + PHYSICS.BALANCE_RISE_PER_SEC * intensity * dt);
 
       if (st.balanceRisk >= 1.0) {
@@ -288,10 +300,10 @@ export class TirriPhysics {
     const onShoulder = !inGali && Math.abs(st.lat) > roadSample.halfWidth - 0.55;
 
     let maxSpeed = overdriveActive
-      ? PHYSICS.OVERDRIVE_MAX_SPEED
+      ? spd.OVERDRIVE_MAX_SPEED
       : st.isBoosting
-        ? PHYSICS.BOOST_MAX_SPEED
-        : PHYSICS.BASE_MAX_SPEED;
+        ? spd.BOOST_MAX_SPEED
+        : spd.BASE_MAX_SPEED;
     if (inGali) maxSpeed += GALI_SHORTCUT.speedBonus;
     if (onShoulder && !st.isBoosting) maxSpeed *= 0.78;
     if (st.wipeoutTimer > 0) maxSpeed *= 0.35;
@@ -301,7 +313,7 @@ export class TirriPhysics {
 
     if ((input.throttle || overdriveActive) && !impaired) {
       this.stopHoldTimer = 0;
-      const accel = st.speed < 0 ? PHYSICS.BRAKE_DECEL : st.isBoosting ? PHYSICS.ACCEL_BOOST : PHYSICS.ACCEL_BASE;
+      const accel = st.speed < 0 ? spd.BRAKE_DECEL : st.isBoosting ? spd.ACCEL_BOOST : spd.ACCEL_BASE;
       if (st.speed < maxSpeed) {
         st.speed = Math.min(maxSpeed, st.speed + (accel + slopeAccel) * dt);
       } else {
@@ -309,15 +321,13 @@ export class TirriPhysics {
       }
     } else if (input.brake && !impaired) {
       if (st.speed > 0.2) {
-        // Firm braking down to a clean stop (resets brief stop-hold detent so passengers can step off!)
-        st.speed = Math.max(0, st.speed - PHYSICS.BRAKE_DECEL * dt);
-        this.stopHoldTimer = 0.34;
+        st.speed = Math.max(0, st.speed - spd.BRAKE_DECEL * dt);
+        this.stopHoldTimer = 0.28;
       } else if (this.stopHoldTimer > 0) {
         st.speed = 0;
         this.stopHoldTimer = Math.max(0, this.stopHoldTimer - dt);
       } else {
-        // Engage smooth Reverse Gear after brief full stop
-        st.speed = Math.max(PHYSICS.REVERSE_MAX_SPEED, st.speed - PHYSICS.REVERSE_ACCEL * dt);
+        st.speed = Math.max(spd.REVERSE_MAX_SPEED, st.speed - spd.REVERSE_ACCEL * dt);
       }
     } else {
       this.stopHoldTimer = 0;
@@ -329,7 +339,7 @@ export class TirriPhysics {
       }
     }
 
-    st.speed = Math.min(PHYSICS.PEAK_MAX_SPEED, Math.max(PHYSICS.REVERSE_MAX_SPEED, st.speed));
+    st.speed = Math.min(spd.PEAK_MAX_SPEED, Math.max(spd.REVERSE_MAX_SPEED, st.speed));
     st.topSpeed = Math.max(st.topSpeed, Math.max(0, st.speed));
 
     const reversing = st.speed < -0.05;
@@ -382,7 +392,7 @@ export class TirriPhysics {
           st.nimbuBounceVel += Math.min(55, impactVel * 4.2);
           if (st.airtimeCurrent >= 0.26 && Math.abs(st.rollAngle) < 0.28) {
             st.boostCharge = Math.min(1, st.boostCharge + 0.14);
-            st.speed = Math.min(PHYSICS.PEAK_MAX_SPEED, st.speed + 2.6);
+            st.speed = Math.min(spd.PEAK_MAX_SPEED, st.speed + 2.6);
             eventsOut.push({
               type: 'landing_boost',
               x: st.worldX,
@@ -463,7 +473,7 @@ export class TirriPhysics {
       }
     }
 
-    const lateralG = st.steerSmooth * (st.speed / PHYSICS.BASE_MAX_SPEED) * (st.twoWheelActive ? 1.55 : 1.0);
+    const lateralG = st.steerSmooth * (st.speed / spd.BASE_MAX_SPEED) * (st.twoWheelActive ? 1.55 : 1.0);
     this.updatePendulum(dt, lateralG, st.isBoosting ? Math.sin(st.elapsedMs * 0.05) * 0.4 : 0);
 
     if (st.s >= PHYSICS.TRACK_LENGTH) {

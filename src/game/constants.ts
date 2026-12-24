@@ -317,3 +317,19 @@ export const PHYSICS = {
   OVERDRIVE_DURATION: 4.0,
   COW_PENALTY_MS: 2000,
 } as const;
+
+/**
+ * Mobile phone speed profile (~35% higher top speed & acceleration to match desktop optical flow
+ * with the zoomed-out portrait chase camera). Desktop / Windows stays strictly capped at 55 km/h!
+ */
+export const MOBILE_PHYSICS = {
+  BASE_MAX_SPEED: 74 / 3.6,
+  BOOST_MAX_SPEED: 104 / 3.6,
+  PEAK_MAX_SPEED: 114 / 3.6,
+  OVERDRIVE_MAX_SPEED: 110 / 3.6,
+  ACCEL_BASE: 14.2,
+  ACCEL_BOOST: 24.5,
+  BRAKE_DECEL: 30.0,
+  REVERSE_MAX_SPEED: -22 / 3.6,
+  REVERSE_ACCEL: 14.5,
+} as const;

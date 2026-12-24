@@ -1,3 +1,4 @@
+import { GyroSteerController, type GyroToggleResult } from './gyro';
 import type { InputState } from './types';
 
 export interface InputCallbacks {
@@ -12,9 +13,18 @@ export interface InputCallbacks {
   onDvdTogglePlay: () => void;
 }
 
+export type TouchHoldControl = 'steerLeft' | 'steerRight' | 'brake' | 'drift' | 'boost';
+
 export class InputController {
   private readonly keys = new Set<string>();
-  private readonly touch: Partial<Record<keyof InputState, boolean>> = {};
+  private readonly touch: Record<TouchHoldControl, boolean> = {
+    steerLeft: false,
+    steerRight: false,
+    brake: false,
+    drift: false,
+    boost: false,
+  };
+  private readonly gyro = new GyroSteerController();
   private autoThrottle: boolean;
   private readonly callbacks: InputCallbacks;
   private readonly canvasEl: HTMLElement;
@@ -100,7 +110,6 @@ export class InputController {
   };
 
   clearTouch(): void {
-    this.touch.throttle = false;
     this.touch.brake = false;
     this.touch.steerLeft = false;
     this.touch.steerRight = false;
@@ -108,7 +117,17 @@ export class InputController {
     this.touch.boost = false;
   }
 
-  setTouchControl(control: keyof InputState, pressed: boolean): void {
+  /** Atomically updates all held multi-touch controls from active TouchList fingers. */
+  setMultiTouchState(next: Record<TouchHoldControl, boolean>): void {
+    this.callbacks.onFirstGesture();
+    this.touch.steerLeft = next.steerLeft;
+    this.touch.steerRight = next.steerRight;
+    this.touch.brake = next.brake;
+    this.touch.drift = next.drift;
+    this.touch.boost = next.boost;
+  }
+
+  setTouchControl(control: TouchHoldControl, pressed: boolean): void {
     this.callbacks.onFirstGesture();
     this.touch[control] = pressed;
   }
@@ -121,19 +140,40 @@ export class InputController {
     return this.autoThrottle;
   }
 
+  isGyroSupported(): boolean {
+    return this.gyro.isSupported();
+  }
+
+  isGyroEnabled(): boolean {
+    return this.gyro.isEnabled();
+  }
+
+  recalibrateGyro(): void {
+    this.gyro.recalibrate();
+  }
+
+  async toggleGyro(): Promise<GyroToggleResult> {
+    this.callbacks.onFirstGesture();
+    return this.gyro.toggle();
+  }
+
   read(): InputState {
     const throttleKey = this.keys.has('KeyW') || this.keys.has('ArrowUp');
     const brakeKey = this.keys.has('KeyS') || this.keys.has('ArrowDown');
-    const anyBrake = brakeKey || Boolean(this.touch.brake);
+    const anyBrake = brakeKey || this.touch.brake;
+    const steerLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.touch.steerLeft;
+    const steerRight = this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.touch.steerRight;
+    const analogSteer = steerLeft || steerRight ? 0 : this.gyro.readSteer();
+
     return {
-      // CRITICAL FIX: touch STOP/REV button overrides autoThrottle cleanly!
-      throttle: (throttleKey || Boolean(this.touch.throttle) || this.autoThrottle) && !anyBrake,
+      throttle: (throttleKey || this.autoThrottle) && !anyBrake,
       brake: anyBrake,
-      steerLeft: this.keys.has('KeyA') || this.keys.has('ArrowLeft') || Boolean(this.touch.steerLeft),
-      steerRight: this.keys.has('KeyD') || this.keys.has('ArrowRight') || Boolean(this.touch.steerRight),
-      drift: this.keys.has('Space') || Boolean(this.touch.drift),
-      boost: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || Boolean(this.touch.boost),
+      steerLeft,
+      steerRight,
+      drift: this.keys.has('Space') || this.touch.drift,
+      boost: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touch.boost,
       autoThrottle: this.autoThrottle,
+      analogSteer,
     };
   }
 
@@ -143,5 +183,6 @@ export class InputController {
     window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('visibilitychange', this.handleVisibility);
     this.canvasEl.removeEventListener('pointerdown', this.handleCanvasPointerDown);
+    this.gyro.dispose();
   }
 }
